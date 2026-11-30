@@ -124,9 +124,11 @@ class ProcessingFormCatalogTest {
     List<Map<String, Object>> steps = (List<Map<String, Object>>) notam.get("steps");
     steps.get(0).put("done", "Yes");
 
+    // NOTAM system is kept only for NOTAM record kinds.
     Map<String, Object> normalized =
-        ProcessingFormCatalog.normalizePayload("UCAA/DANS/AIM/OF/83c", stored);
+        ProcessingFormCatalog.normalizePayload("UCAA/DANS/AIM/OF/83c", stored, "NOTAM");
     List<Map<String, Object>> mergedSystems = (List<Map<String, Object>>) normalized.get("systems");
+    assertEquals(1, mergedSystems.size());
     Map<String, Object> mergedNotam = mergedSystems.stream()
         .filter(s -> "NOTAM".equals(s.get("name")))
         .findFirst()
@@ -134,5 +136,17 @@ class ProcessingFormCatalogTest {
     List<Map<String, Object>> mergedSteps = (List<Map<String, Object>>) mergedNotam.get("steps");
     assertEquals("Yes", mergedSteps.get(0).get("done"));
     assertEquals("", mergedSteps.get(1).get("done"));
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void normalizeOf83cHidesNotamForNonNotamRecords() {
+    Map<String, Object> stored = ProcessingFormCatalog.emptyOf83c();
+    Map<String, Object> normalized =
+        ProcessingFormCatalog.normalizePayload("UCAA/DANS/AIM/OF/83c", stored, "AIRAC AIP AMDT");
+    List<Map<String, Object>> systems = (List<Map<String, Object>>) normalized.get("systems");
+    assertEquals(8, systems.size());
+    assertTrue(systems.stream().noneMatch(s -> "NOTAM".equals(s.get("name"))));
+    assertTrue(systems.stream().anyMatch(s -> "AIM Static Database".equals(s.get("name"))));
   }
 }
