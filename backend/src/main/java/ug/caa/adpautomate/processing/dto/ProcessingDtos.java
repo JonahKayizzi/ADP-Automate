@@ -73,4 +73,12 @@ public final class ProcessingDtos {
       String revisedByAccount
   ) {
   }
+
+  /** Binary export of a processing form (generated PDF or attached meta data file). */
+  public record FormExport(
+      byte[] body,
+      String filename,
+      String contentType
+  ) {
+  }
 }

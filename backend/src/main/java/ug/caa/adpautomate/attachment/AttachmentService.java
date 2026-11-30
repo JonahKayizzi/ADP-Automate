@@ -10,8 +10,10 @@ import ug.caa.adpautomate.attachment.dto.AttachmentDtos.AttachmentResponse;
 import ug.caa.adpautomate.audit.AuditService;
 import ug.caa.adpautomate.auth.AccountPrincipal;
 import ug.caa.adpautomate.auth.AuthService;
+import org.springframework.context.annotation.Lazy;
 import ug.caa.adpautomate.library.LibraryDocumentRepository;
 import ug.caa.adpautomate.notam.NotamRepository;
+import ug.caa.adpautomate.processing.ProcessingFileService;
 import ug.caa.adpautomate.publication.PublicationRepository;
 import ug.caa.adpautomate.web.ApiException;
 
@@ -64,6 +66,7 @@ public class AttachmentService {
   private final PublicationRepository publications;
   private final LibraryDocumentRepository libraryDocuments;
   private final AuditService auditService;
+  private final ProcessingFileService processingFileService;
 
   public AttachmentService(
       AttachmentRepository attachments,
@@ -71,7 +74,8 @@ public class AttachmentService {
       NotamRepository notams,
       PublicationRepository publications,
       LibraryDocumentRepository libraryDocuments,
-      AuditService auditService
+      AuditService auditService,
+      @Lazy ProcessingFileService processingFileService
   ) {
     this.attachments = attachments;
     this.storage = storage;
@@ -79,6 +83,7 @@ public class AttachmentService {
     this.publications = publications;
     this.libraryDocuments = libraryDocuments;
     this.auditService = auditService;
+    this.processingFileService = processingFileService;
   }
 
   @Transactional(readOnly = true)
@@ -162,6 +167,9 @@ public class AttachmentService {
             "filename", original
         )
     );
+    if ("metadata_form".equals(slot)) {
+      processingFileService.syncOf83aForOwner(ownerType.getLabel(), ownerId);
+    }
     return toResponse(attachment);
   }
 
@@ -249,6 +257,9 @@ public class AttachmentService {
   public void delete(UUID id) {
     AccountPrincipal actor = requireEditor();
     Attachment attachment = requireActive(id);
+    String slot = attachment.getSlot();
+    AttachmentOwnerType ownerType = attachment.getOwnerType();
+    UUID ownerId = attachment.getOwnerId();
     attachment.setRetired(true);
     attachment.setUpdatedAt(Instant.now());
     attachment.setUpdatedByAccount(actor.getUsername());
@@ -258,11 +269,14 @@ public class AttachmentService {
         "attachment",
         attachment.getId().toString(),
         Map.of(
-            "ownerType", attachment.getOwnerType().getLabel(),
-            "ownerId", attachment.getOwnerId().toString(),
+            "ownerType", ownerType.getLabel(),
+            "ownerId", ownerId.toString(),
             "filename", attachment.getOriginalFilename()
         )
     );
+    if ("metadata_form".equals(slot)) {
+      processingFileService.syncOf83aForOwner(ownerType.getLabel(), ownerId);
+    }
   }
 
   @Transactional(readOnly = true)

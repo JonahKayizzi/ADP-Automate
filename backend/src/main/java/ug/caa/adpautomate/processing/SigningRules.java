@@ -47,10 +47,14 @@ final class SigningRules {
           "personResponsible", "datePerformed", "standardsApplied"
       )));
     } else if (formCode != null && formCode.endsWith("/OF/83a")) {
-      missing.addAll(missingKeys(data, List.of(
-          "adqCompliance", "personResponsible", "operation",
-          "datePerformed", "standardsApplied", "effectiveDate"
-      )));
+      boolean upload = Boolean.TRUE.equals(data.get("providedByUpload"))
+          || "upload".equalsIgnoreCase(String.valueOf(data.get("entryMode")));
+      if (!upload) {
+        missing.addAll(missingKeys(data, List.of(
+            "adqCompliance", "personResponsible", "operation",
+            "datePerformed", "standardsApplied", "effectiveDate"
+        )));
+      }
     } else if (formCode != null && formCode.endsWith("/OF/83c")) {
       Map<String, Object> update = part1Row(data, "Update");
       if (isBlank(update.get("description"))) {
@@ -138,6 +142,17 @@ final class SigningRules {
         );
       }
     }
+    if ("firstCheck".equals(slotKey)) {
+      ProcessingSignature update = byKey.get("update");
+      if (update != null && update.isSigned()
+          && actorUsername.equalsIgnoreCase(update.getSignedByAccount())) {
+        throw new ApiException(
+            HttpStatus.BAD_REQUEST,
+            "validation",
+            "The 1st check must be a different person from the updater (4-eye principle)."
+        );
+      }
+    }
     if ("secondCheck".equals(slotKey)) {
       ProcessingSignature first = byKey.get("firstCheck");
       if (first != null && first.isSigned()
@@ -146,6 +161,15 @@ final class SigningRules {
             HttpStatus.BAD_REQUEST,
             "validation",
             "The 2nd check must be a different person from the 1st check."
+        );
+      }
+      ProcessingSignature update = byKey.get("update");
+      if (update != null && update.isSigned()
+          && actorUsername.equalsIgnoreCase(update.getSignedByAccount())) {
+        throw new ApiException(
+            HttpStatus.BAD_REQUEST,
+            "validation",
+            "The 2nd check must be a different person from the updater (6-eye principle)."
         );
       }
     }

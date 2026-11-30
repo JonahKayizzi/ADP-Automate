@@ -20,7 +20,20 @@ function statusClass(status: string) {
 
 function cardLabel(form: FormSummary) {
   if (form.formCode.endsWith('/OF/82')) return 'Raw data quality check'
+  if (form.formCode.endsWith('/OF/83a')) return 'AIP metadata'
+  if (form.formCode.endsWith('/OF/83c')) return 'Raw data processing'
+  if (form.formCode.endsWith('/OF/83d')) return 'Product QC'
   return form.formTitle.split('(')[0].trim()
+}
+
+function canExportForm(form: FormSummary) {
+  if (form.formCode.endsWith('/OF/83a')) return true
+  return (
+    form.status === 'Signed off' &&
+    (form.formCode.endsWith('/OF/82') ||
+      form.formCode.endsWith('/OF/83c') ||
+      form.formCode.endsWith('/OF/83d'))
+  )
 }
 
 export function ProcessingFilePanel({ ownerType, ownerId, canEdit, label }: Props) {
@@ -36,14 +49,15 @@ export function ProcessingFilePanel({ ownerType, ownerId, canEdit, label }: Prop
   const chip = data ? `${data.signedOffCount} of ${data.totalForms} signed off` : '…'
 
   async function onExport(form: FormSummary) {
-    if (!data || form.status !== 'Signed off') return
+    if (!data || !canExportForm(form)) return
     setExportError('')
     setExportingId(form.id)
     try {
-      await processingApi.exportOf82Pdf(
+      const short = form.formCode.split('/').slice(-1)[0] || 'form'
+      await processingApi.exportFormPdf(
         data.id,
         form.id,
-        `OF82-${ownerType}-${ownerId.slice(0, 8)}.pdf`
+        `${short}-${ownerType}-${ownerId.slice(0, 8)}.pdf`
       )
     } catch (err) {
       setExportError(err instanceof ApiError ? err.detail : 'Could not export the PDF.')
@@ -76,8 +90,7 @@ export function ProcessingFilePanel({ ownerType, ownerId, canEdit, label }: Prop
         {data ? (
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
             {data.forms.map((form) => {
-              const of82 = form.formCode.endsWith('/OF/82')
-              const canExport = of82 && form.status === 'Signed off'
+              const exportable = canExportForm(form)
               return (
                 <div
                   key={form.id}
@@ -107,15 +120,15 @@ export function ProcessingFilePanel({ ownerType, ownerId, canEdit, label }: Prop
                       {form.status}
                     </p>
                   </button>
-                  {of82 ? (
+                  {exportable || form.formCode.endsWith('/OF/82') || form.formCode.endsWith('/OF/83c') || form.formCode.endsWith('/OF/83d') || form.formCode.endsWith('/OF/83a') ? (
                     <button
                       type="button"
                       className="mt-2 w-full rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-ink disabled:cursor-not-allowed disabled:opacity-50"
-                      disabled={!canExport || exportingId === form.id}
+                      disabled={!exportable || exportingId === form.id}
                       title={
-                        canExport
-                          ? 'Export signed OF/82 as PDF'
-                          : 'Available after this step is signed off'
+                        exportable
+                          ? 'Export as PDF'
+                          : 'Available after this step is signed off (metadata can export when filled)'
                       }
                       onClick={() => void onExport(form)}
                     >
