@@ -29,20 +29,39 @@ public class GlobalExceptionHandler {
 
   @ExceptionHandler(MethodArgumentNotValidException.class)
   public ResponseEntity<ProblemDetail> handleValidation(MethodArgumentNotValidException ex) {
-    ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Validation failed");
-    problem.setTitle("Validation failed");
-    problem.setType(URI.create("https://aisdoc.caa.internal/problems/validation"));
     List<Map<String, String>> errors = ex.getBindingResult().getFieldErrors().stream()
         .map(this::toError)
         .toList();
+    String detail = errors.isEmpty()
+        ? "Validation failed"
+        : errors.get(0).get("message");
+    ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, detail);
+    problem.setTitle("Validation failed");
+    problem.setType(URI.create("https://aisdoc.caa.internal/problems/validation"));
     problem.setProperty("errors", errors);
     return ResponseEntity.badRequest().body(problem);
   }
 
   private Map<String, String> toError(FieldError error) {
     Map<String, String> map = new LinkedHashMap<>();
-    map.put("field", error.getField());
-    map.put("message", error.getDefaultMessage() == null ? "Invalid value" : error.getDefaultMessage());
+    String field = error.getField();
+    map.put("field", field);
+    String raw = error.getDefaultMessage();
+    String message;
+    if (raw == null || raw.isBlank() || "must not be blank".equalsIgnoreCase(raw) || "must not be empty".equalsIgnoreCase(raw)) {
+      message = humanField(field) + " is required.";
+    } else {
+      message = raw;
+    }
+    map.put("message", message);
     return map;
+  }
+
+  private static String humanField(String field) {
+    if (field == null || field.isBlank()) {
+      return "Field";
+    }
+    String spaced = field.replaceAll("([a-z])([A-Z])", "$1 $2").replace('_', ' ');
+    return Character.toUpperCase(spaced.charAt(0)) + spaced.substring(1);
   }
 }

@@ -4,6 +4,10 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ug.caa.adpautomate.account.AccountRole;
+import ug.caa.adpautomate.attachment.Attachment;
+import ug.caa.adpautomate.attachment.AttachmentOwnerType;
+import ug.caa.adpautomate.attachment.AttachmentRepository;
+import ug.caa.adpautomate.audit.AuditService;
 import ug.caa.adpautomate.auth.AccountPrincipal;
 import ug.caa.adpautomate.auth.AuthService;
 import ug.caa.adpautomate.notam.dto.NotamDtos.NotamResponse;
@@ -15,6 +19,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -25,9 +30,13 @@ public class NotamService {
   private static final ZoneId UNIT_ZONE = ZoneId.of("Africa/Kampala");
 
   private final NotamRepository notams;
+  private final AttachmentRepository attachments;
+  private final AuditService auditService;
 
-  public NotamService(NotamRepository notams) {
+  public NotamService(NotamRepository notams, AttachmentRepository attachments, AuditService auditService) {
     this.notams = notams;
+    this.attachments = attachments;
+    this.auditService = auditService;
   }
 
   @Transactional(readOnly = true)
@@ -90,10 +99,29 @@ public class NotamService {
   public void delete(UUID id) {
     AccountPrincipal actor = requireEditor();
     Notam notam = requireActive(id);
+    Instant now = Instant.now();
     notam.setRetired(true);
-    notam.setUpdatedAt(Instant.now());
+    notam.setUpdatedAt(now);
     notam.setUpdatedByAccount(actor.getUsername());
     notams.save(notam);
+
+    List<Attachment> files =
+        attachments.findByOwnerTypeAndOwnerIdAndRetiredFalseOrderByCreatedAtDesc(
+            AttachmentOwnerType.NOTAM, id);
+    for (Attachment file : files) {
+      file.setRetired(true);
+      file.setUpdatedAt(now);
+      file.setUpdatedByAccount(actor.getUsername());
+    }
+    if (!files.isEmpty()) {
+      attachments.saveAll(files);
+    }
+    auditService.record(
+        "notam.delete",
+        "notam",
+        id.toString(),
+        Map.of("number", notam.getNumber(), "attachmentsRetired", files.size())
+    );
   }
 
   private void apply(Notam notam, UpsertNotamRequest request, String number) {

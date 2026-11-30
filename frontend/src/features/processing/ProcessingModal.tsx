@@ -190,21 +190,66 @@ export function ProcessingModal({ file, initialStep, canEdit, onClose }: Props) 
     }
   }
 
+  const dirty =
+    Boolean(detail.data) &&
+    JSON.stringify(payload) !== JSON.stringify(detail.data?.payload ?? {})
+
+  function requestClose() {
+    if (dirty) {
+      const leave = window.confirm('You have unsaved changes. Close without saving?')
+      if (!leave) return
+    }
+    onClose()
+  }
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        if (dirty) {
+          const leave = window.confirm('You have unsaved changes. Close without saving?')
+          if (!leave) return
+        }
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [dirty, onClose])
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-6">
-      <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border bg-white shadow-xl">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-6"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) requestClose()
+      }}
+      role="presentation"
+    >
+      <div
+        className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border bg-white shadow-xl"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="processing-modal-title"
+      >
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 px-5 py-5">
           <div className="min-w-0 pr-4">
             <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">
               Processing file · Step {step} of {file.forms.length}
             </p>
-            <h2 className="mt-1.5 font-display text-xl font-semibold leading-snug text-ink">
+            <h2
+              id="processing-modal-title"
+              className="mt-1.5 font-display text-xl font-semibold leading-snug text-ink"
+            >
               {formSummary.formTitle}
               <span className="ml-2 font-sans text-sm font-normal text-muted">· {file.recordKind}</span>
             </h2>
             <p className="mt-1.5 font-mono text-xs text-muted">{formSummary.formCode}</p>
           </div>
-          <button type="button" className="shrink-0 pt-0.5 text-sm text-muted hover:text-ink" onClick={onClose}>
+          <button
+            type="button"
+            className="min-h-11 shrink-0 px-2 pt-0.5 text-sm text-muted hover:text-ink"
+            onClick={requestClose}
+          >
             Close
           </button>
         </div>

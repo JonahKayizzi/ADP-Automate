@@ -1,10 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useId, useState, type FormEvent } from 'react'
+import { ViewerBanner } from '@/components/ViewerBanner'
 import { useAuth } from '@/features/auth/AuthContext'
 import { focusClass, useFocusRecord } from '@/hooks/useFocusRecord'
+import { useQueryFilter } from '@/hooks/useQueryFilter'
 import { ApiError } from '@/services/api'
 import * as tasksApi from '@/services/tasksApi'
 import type { TaskItem, UpsertTask } from '@/types/task'
+
+const TASK_FILTERS = ['Open', 'Mine', 'Overdue', 'Done', 'All'] as const
 
 function todayIso() {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kampala' }).format(new Date())
@@ -54,7 +58,8 @@ export function TasksPage() {
   const canEdit = user?.role !== 'VIEWER'
   const focusId = useFocusRecord()
   const qc = useQueryClient()
-  const [filter, setFilter] = useState('Open')
+  const formId = useId()
+  const [filter, setFilter] = useQueryFilter('Open', TASK_FILTERS)
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState<TaskItem | null>(null)
   const [emailStep, setEmailStep] = useState<TaskItem | null>(null)
@@ -83,6 +88,18 @@ export function TasksPage() {
     const t = window.setTimeout(() => setConfirmDeleteId(null), 4000)
     return () => window.clearTimeout(t)
   }, [confirmDeleteId])
+
+  useEffect(() => {
+    if (!open && !emailStep) return
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        setOpen(false)
+        setEmailStep(null)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, emailStep])
 
   const invalidate = async () => {
     await qc.invalidateQueries({ queryKey: ['tasks'] })
@@ -157,6 +174,11 @@ export function TasksPage() {
   function onSubmit(e: FormEvent) {
     e.preventDefault()
     setError('')
+    if (!form.title.trim()) {
+      setError('Title is required.')
+      document.getElementById(`${formId}-title`)?.focus()
+      return
+    }
     save.mutate()
   }
 
@@ -173,18 +195,21 @@ export function TasksPage() {
           </p>
         </div>
         {canEdit ? (
-          <button type="button" className="rounded-md bg-brand px-4 py-2 text-sm font-semibold text-white" onClick={openCreate}>
+          <button type="button" className="min-h-11 rounded-md bg-brand px-4 py-2 text-sm font-semibold text-white" onClick={openCreate}>
             Add task
           </button>
         ) : null}
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        {['Open', 'Mine', 'Overdue', 'Done', 'All'].map((f) => (
+      <ViewerBanner />
+
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Task filters">
+        {TASK_FILTERS.map((f) => (
           <button
             key={f}
             type="button"
-            className={`rounded-md px-3 py-1.5 text-sm font-semibold ${
+            aria-pressed={filter === f}
+            className={`min-h-11 rounded-md px-3 py-1.5 text-sm font-semibold ${
               filter === f ? 'bg-brand text-white' : 'border bg-white text-ink'
             }`}
             onClick={() => setFilter(f)}
@@ -292,38 +317,77 @@ export function TasksPage() {
       </div>
 
       {open ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-          <form onSubmit={onSubmit} className="w-full max-w-lg rounded-xl border bg-white p-6 shadow-lg">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setOpen(false)
+          }}
+        >
+          <form onSubmit={onSubmit} className="w-full max-w-lg rounded-xl border bg-white p-6 shadow-lg" noValidate>
             <div className="flex items-start justify-between">
               <h2 className="font-display text-xl font-semibold">{editing ? 'Edit task' : 'Add task'}</h2>
-              <button type="button" className="text-sm text-muted" onClick={() => setOpen(false)}>
+              <button type="button" className="min-h-11 px-2 text-sm text-muted" onClick={() => setOpen(false)}>
                 Close
               </button>
             </div>
             <div className="mt-4 space-y-3">
-              <label className="block text-sm font-semibold">
-                Title
-                <input className="mt-1 w-full rounded-md border px-3 py-2 text-sm font-normal" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required />
-              </label>
-              <label className="block text-sm font-semibold">
-                Due date
-                <input type="date" className="mt-1 w-full rounded-md border px-3 py-2 text-sm font-normal" value={form.dueDate} onChange={(e) => setForm({ ...form, dueDate: e.target.value })} required />
-              </label>
-              <label className="block text-sm font-semibold">
-                Status
-                <select className="mt-1 w-full rounded-md border px-3 py-2 text-sm font-normal" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+              <div>
+                <label htmlFor={`${formId}-title`} className="text-sm font-semibold">
+                  Title
+                </label>
+                <input
+                  id={`${formId}-title`}
+                  className="mt-1 w-full rounded-md border px-3 py-2 text-sm font-normal"
+                  value={form.title}
+                  onChange={(e) => setForm({ ...form, title: e.target.value })}
+                  required
+                />
+              </div>
+              <div>
+                <label htmlFor={`${formId}-due`} className="text-sm font-semibold">
+                  Due date
+                </label>
+                <input
+                  id={`${formId}-due`}
+                  type="date"
+                  className="mt-1 w-full rounded-md border px-3 py-2 text-sm font-normal"
+                  value={form.dueDate}
+                  onChange={(e) => setForm({ ...form, dueDate: e.target.value })}
+                  required
+                />
+              </div>
+              <div>
+                <label htmlFor={`${formId}-status`} className="text-sm font-semibold">
+                  Status
+                </label>
+                <select
+                  id={`${formId}-status`}
+                  className="mt-1 w-full rounded-md border px-3 py-2 text-sm font-normal"
+                  value={form.status}
+                  onChange={(e) => setForm({ ...form, status: e.target.value })}
+                >
                   <option>To do</option>
                   <option>In progress</option>
                   <option>Done</option>
                 </select>
-              </label>
-              <label className="flex items-center gap-2 text-sm font-semibold">
-                <input type="checkbox" checked={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.checked })} />
-                Priority
-              </label>
-              <label className="block text-sm font-semibold">
-                Assigned to
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  id={`${formId}-priority`}
+                  type="checkbox"
+                  checked={form.priority}
+                  onChange={(e) => setForm({ ...form, priority: e.target.checked })}
+                />
+                <label htmlFor={`${formId}-priority`} className="text-sm font-semibold">
+                  Priority
+                </label>
+              </div>
+              <div>
+                <label htmlFor={`${formId}-assignee`} className="text-sm font-semibold">
+                  Assigned to
+                </label>
                 <select
+                  id={`${formId}-assignee`}
                   className="mt-1 w-full rounded-md border px-3 py-2 text-sm font-normal"
                   value={form.assigneeUsername}
                   onChange={(e) => setForm({ ...form, assigneeUsername: e.target.value })}
@@ -336,7 +400,7 @@ export function TasksPage() {
                     </option>
                   ))}
                 </select>
-              </label>
+              </div>
               <p className="text-xs text-muted">
                 {form.assigneeUsername && form.assigneeUsername !== user?.username
                   ? selectedAssignee?.email

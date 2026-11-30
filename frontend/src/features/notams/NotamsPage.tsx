@@ -1,9 +1,12 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
 import { AttachmentsPanel } from '@/features/attachments/AttachmentsPanel'
+import { ViewerBanner } from '@/components/ViewerBanner'
 import { ProcessingFilePanel } from '@/features/processing/ProcessingFilePanel'
 import { useAuth } from '@/features/auth/AuthContext'
 import { focusClass, useFocusRecord } from '@/hooks/useFocusRecord'
+import { useQueryFlag } from '@/hooks/useQueryFilter'
 import { ApiError } from '@/services/api'
 import * as notamApi from '@/services/notamApi'
 import * as processingApi from '@/services/processingApi'
@@ -54,14 +57,24 @@ export function NotamsPage() {
   const canEdit = user?.role !== 'VIEWER'
   const focusId = useFocusRecord()
   const qc = useQueryClient()
+  const [pfIncomplete, setPfIncomplete] = useQueryFlag('pf')
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState<Notam | null>(null)
   const [form, setForm] = useState<UpsertNotam>(emptyForm())
   const [error, setError] = useState('')
+  const [toast, setToast] = useState('')
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
 
   const notams = useQuery({ queryKey: ['notams'], queryFn: notamApi.listNotams })
   const originators = useQuery({ queryKey: ['originators'], queryFn: notamApi.listOriginators })
+  const allIds = notams.data?.map((n) => n.id) ?? []
+  const pfStatus = useQueries({
+    queries: allIds.map((id) => ({
+      queryKey: ['processing-file', 'notam', id],
+      queryFn: () => processingApi.getProcessingFile('notam', id),
+      enabled: pfIncomplete && allIds.length > 0,
+    })),
+  })
 
   useEffect(() => {
     if (!confirmDeleteId) return
@@ -69,16 +82,24 @@ export function NotamsPage() {
     return () => window.clearTimeout(t)
   }, [confirmDeleteId])
 
+  useEffect(() => {
+    if (!toast) return
+    const t = window.setTimeout(() => setToast(''), 3500)
+    return () => window.clearTimeout(t)
+  }, [toast])
+
   const save = useMutation({
     mutationFn: async () => {
       if (editing) return notamApi.updateNotam(editing.id, form)
       return notamApi.createNotam(form)
     },
     onSuccess: async () => {
+      const wasEdit = Boolean(editing)
       setOpen(false)
       setEditing(null)
       setForm(emptyForm())
       setError('')
+      setToast(wasEdit ? 'NOTAM updated.' : 'NOTAM added.')
       await qc.invalidateQueries({ queryKey: ['notams'] })
       await qc.invalidateQueries({ queryKey: ['dashboard'] })
     },
@@ -89,6 +110,7 @@ export function NotamsPage() {
     mutationFn: (id: string) => notamApi.deleteNotam(id),
     onSuccess: async () => {
       setConfirmDeleteId(null)
+      setToast('NOTAM deleted. Attached files were retired with it.')
       await qc.invalidateQueries({ queryKey: ['notams'] })
       await qc.invalidateQueries({ queryKey: ['dashboard'] })
     },
@@ -120,7 +142,21 @@ export function NotamsPage() {
     save.mutate()
   }
 
-  const rows = notams.data ?? []
+  const incompleteIds = useMemo(() => {
+    const ids = new Set<string>()
+    pfStatus.forEach((r, i) => {
+      const id = allIds[i]
+      if (id && r.data && r.data.signedOffCount < r.data.totalForms) ids.add(id)
+    })
+    return ids
+  }, [pfStatus, allIds])
+
+  const rows = useMemo(() => {
+    const all = notams.data ?? []
+    if (!pfIncomplete) return all
+    if (pfStatus.some((r) => r.isLoading)) return all
+    return all.filter((n) => incompleteIds.has(n.id))
+  }, [notams.data, pfIncomplete, pfStatus, incompleteIds])
 
   return (
     <section className="space-y-6">
@@ -134,7 +170,7 @@ export function NotamsPage() {
         {canEdit ? (
           <button
             type="button"
-            className="rounded-md bg-brand px-4 py-2 text-sm font-semibold text-white"
+            className="min-h-11 rounded-md bg-brand px-4 py-2 text-sm font-semibold text-white"
             onClick={openCreate}
           >
             Add NOTAM
@@ -142,10 +178,30 @@ export function NotamsPage() {
         ) : null}
       </div>
 
+      <ViewerBanner />
+      {toast ? (
+        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-ok" role="status">
+          {toast}
+        </div>
+      ) : null}
+
+      {pfIncomplete ? (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          Showing NOTAMs whose processing file is not fully signed off.{' '}
+          <Link to="/publications?pf=incomplete" className="font-semibold underline">
+            Also check publications
+          </Link>
+          {' · '}
+          <button type="button" className="font-semibold underline" onClick={() => setPfIncomplete(false)}>
+            Show all NOTAMs
+          </button>
+        </div>
+      ) : null}
+
       {notams.isLoading ? <p className="text-sm text-muted">Loading NOTAMs…</p> : null}
       {notams.isError ? <p className="text-sm text-danger">Could not load NOTAMs.</p> : null}
 
-      {rows.length > 0 ? <IncompleteBanner notamIds={rows.map((n) => n.id)} /> : null}
+      {!pfIncomplete && rows.length > 0 ? <IncompleteBanner notamIds={rows.map((n) => n.id)} /> : null}
 
       {!notams.isLoading && rows.length === 0 ? (
         <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-muted">

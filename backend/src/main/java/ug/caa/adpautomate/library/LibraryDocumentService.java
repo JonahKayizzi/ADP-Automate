@@ -4,6 +4,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ug.caa.adpautomate.account.AccountRole;
+import ug.caa.adpautomate.attachment.Attachment;
+import ug.caa.adpautomate.attachment.AttachmentOwnerType;
+import ug.caa.adpautomate.attachment.AttachmentRepository;
 import ug.caa.adpautomate.auth.AccountPrincipal;
 import ug.caa.adpautomate.auth.AuthService;
 import ug.caa.adpautomate.library.dto.LibraryDtos.LibraryDocumentResponse;
@@ -18,9 +21,11 @@ import java.util.UUID;
 public class LibraryDocumentService {
 
   private final LibraryDocumentRepository documents;
+  private final AttachmentRepository attachments;
 
-  public LibraryDocumentService(LibraryDocumentRepository documents) {
+  public LibraryDocumentService(LibraryDocumentRepository documents, AttachmentRepository attachments) {
     this.documents = documents;
+    this.attachments = attachments;
   }
 
   @Transactional(readOnly = true)
@@ -74,10 +79,23 @@ public class LibraryDocumentService {
   public void delete(UUID id) {
     AccountPrincipal actor = requireEditor();
     LibraryDocument document = requireActive(id);
+    Instant now = Instant.now();
     document.setRetired(true);
-    document.setUpdatedAt(Instant.now());
+    document.setUpdatedAt(now);
     document.setUpdatedByAccount(actor.getUsername());
     documents.save(document);
+
+    List<Attachment> files =
+        attachments.findByOwnerTypeAndOwnerIdAndRetiredFalseOrderByCreatedAtDesc(
+            AttachmentOwnerType.LIBRARY, id);
+    for (Attachment file : files) {
+      file.setRetired(true);
+      file.setUpdatedAt(now);
+      file.setUpdatedByAccount(actor.getUsername());
+    }
+    if (!files.isEmpty()) {
+      attachments.saveAll(files);
+    }
   }
 
   private void apply(LibraryDocument document, UpsertLibraryDocumentRequest request) {

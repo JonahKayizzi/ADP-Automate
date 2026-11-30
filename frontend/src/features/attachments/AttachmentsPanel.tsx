@@ -147,6 +147,7 @@ export function AttachmentsPanel({
                 confirmDeleteId={confirmDeleteId}
                 onConfirmDelete={setConfirmDeleteId}
                 onUpload={(f) => upload.mutate({ file: f, slot: slot.key })}
+                onReject={setError}
                 onRemove={(id) => remove.mutate(id)}
                 onDownloadError={setError}
                 compact={layout === 'rows'}
@@ -184,6 +185,7 @@ export function AttachmentsPanel({
           <UploadButton
             busy={upload.isPending}
             onFile={(file) => upload.mutate({ file })}
+            onReject={setError}
           />
         ) : null}
       </div>
@@ -221,6 +223,7 @@ function SlotCard({
   confirmDeleteId,
   onConfirmDelete,
   onUpload,
+  onReject,
   onRemove,
   onDownloadError,
   compact = false,
@@ -233,6 +236,7 @@ function SlotCard({
   confirmDeleteId: string | null
   onConfirmDelete: (id: string | null) => void
   onUpload: (file: File) => void
+  onReject?: (message: string) => void
   onRemove: (id: string) => void
   onDownloadError: (msg: string) => void
   compact?: boolean
@@ -261,7 +265,12 @@ function SlotCard({
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           {canEdit && canUpload ? (
-            <UploadButton busy={busy} label={file ? 'Replace' : 'Attach'} onFile={onUpload} />
+            <UploadButton
+              busy={busy}
+              label={file ? 'Replace' : 'Attach'}
+              onFile={onUpload}
+              onReject={onReject}
+            />
           ) : null}
           {canEdit && file ? (
             <button
@@ -289,6 +298,7 @@ function SlotCard({
             busy={busy}
             label={file ? 'Replace' : 'Attach'}
             onFile={onUpload}
+            onReject={onReject}
           />
         ) : null}
       </div>
@@ -328,13 +338,17 @@ function SlotCard({
   )
 }
 
+const MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+
 function UploadButton({
   busy,
   onFile,
+  onReject,
   label = 'Attach file',
 }: {
   busy: boolean
   onFile: (file: File) => void
+  onReject?: (message: string) => void
   label?: string
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
@@ -347,13 +361,21 @@ function UploadButton({
         accept=".pdf,.txt,.csv,.json,.xml,.gml,.md,.png,.jpg,.jpeg"
         onChange={(e) => {
           const file = e.target.files?.[0]
-          if (file) onFile(file)
+          if (file) {
+            if (file.size > MAX_UPLOAD_BYTES) {
+              onReject?.(
+                `This file is ${formatSize(file.size)}. The limit is 20 MB — choose a smaller file.`,
+              )
+            } else {
+              onFile(file)
+            }
+          }
           if (inputRef.current) inputRef.current.value = ''
         }}
       />
       <button
         type="button"
-        className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-ink disabled:opacity-60"
+        className="min-h-9 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-ink disabled:opacity-60"
         disabled={busy}
         onClick={() => inputRef.current?.click()}
       >

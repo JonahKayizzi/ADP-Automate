@@ -26,18 +26,18 @@ public final class UserDtos {
   ) {}
 
   public record CreateUserRequest(
-      @NotBlank String fullName,
+      @NotBlank(message = "Full name is required.") String fullName,
       String designation,
       String email,
-      @NotBlank String username,
-      @NotNull AccountRole role,
-      @NotBlank String temporaryPassword,
-      @NotBlank String confirmPassword,
+      @NotBlank(message = "Username is required.") String username,
+      @NotNull(message = "Role is required.") AccountRole role,
+      @NotBlank(message = "Temporary password is required.") String temporaryPassword,
+      @NotBlank(message = "Confirm password is required.") String confirmPassword,
       boolean askForNewPassword
   ) {}
 
   public record UpdateUserRequest(
-      @NotBlank String fullName,
+      @NotBlank(message = "Full name is required.") String fullName,
       String designation,
       String email,
       AccountRole role,
@@ -45,7 +45,7 @@ public final class UserDtos {
   ) {}
 
   public record ResetPasswordRequest(
-      @NotBlank String temporaryPassword,
-      @NotBlank String confirmPassword
+      @NotBlank(message = "Temporary password is required.") String temporaryPassword,
+      @NotBlank(message = "Confirm password is required.") String confirmPassword
   ) {}
 }

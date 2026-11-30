@@ -186,10 +186,18 @@ export function OverviewPage() {
 
   const tiles = [
     { label: 'NOTAMs logged', value: summary.data?.notamsLogged ?? '—', to: '/notams' },
-    { label: 'Processing files not signed off', value: summary.data?.processingFilesNotSignedOff ?? 0, to: '/notams' },
-    { label: 'Publications not yet effective', value: summary.data?.publicationsNotYetEffective ?? 0, to: '/publications' },
-    { label: 'Open complaints', value: summary.data?.openComplaints ?? 0, to: '/complaints' },
-    { label: 'Overdue tasks', value: summary.data?.overdueTasks ?? 0, to: '/tasks' },
+    {
+      label: 'Processing files not signed off',
+      value: summary.data?.processingFilesNotSignedOff ?? 0,
+      to: '/notams?pf=incomplete',
+    },
+    {
+      label: 'Publications not yet effective',
+      value: summary.data?.publicationsNotYetEffective ?? 0,
+      to: '/publications',
+    },
+    { label: 'Open complaints', value: summary.data?.openComplaints ?? 0, to: '/complaints?filter=Open' },
+    { label: 'Overdue tasks', value: summary.data?.overdueTasks ?? 0, to: '/tasks?filter=Overdue' },
   ]
 
   const airac = summary.data?.airac ?? []

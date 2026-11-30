@@ -27,16 +27,16 @@ public final class AuthDtos {
   ) {}
 
   public record SetupRequest(
-      @NotBlank @Size(max = 200) String fullName,
+      @NotBlank(message = "Full name is required.") @Size(max = 200) String fullName,
       @Size(max = 120) String designation,
-      @NotBlank String username,
-      @NotBlank String password,
-      @NotBlank String confirmPassword
+      @NotBlank(message = "Username is required.") String username,
+      @NotBlank(message = "Password is required.") String password,
+      @NotBlank(message = "Confirm password is required.") String confirmPassword
   ) {}
 
   public record LoginRequest(
-      @NotBlank String username,
-      @NotBlank String password
+      @NotBlank(message = "Username is required.") String username,
+      @NotBlank(message = "Password is required.") String password
   ) {}
 
   public record LoginResponse(
@@ -46,8 +46,8 @@ public final class AuthDtos {
 
   public record ChangePasswordRequest(
       String currentPassword,
-      @NotBlank String newPassword,
-      @NotBlank String confirmPassword
+      @NotBlank(message = "New password is required.") String newPassword,
+      @NotBlank(message = "Confirm password is required.") String confirmPassword
   ) {}
 
   public record MessageResponse(String message) {}
