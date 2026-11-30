@@ -45,6 +45,13 @@ export function clearFormSignatures(fileId: string, formId: string) {
   })
 }
 
+export function newCheckAttempt(fileId: string, formId: string) {
+  return api<ProcessingFormDetail>(`/processing-files/${fileId}/forms/${formId}/check-attempt`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  })
+}
+
 export type FormRevision = {
   id: string
   revisionNumber: number
@@ -59,7 +66,7 @@ export function listFormRevisions(fileId: string, formId: string) {
   return api<FormRevision[]>(`/processing-files/${fileId}/forms/${formId}/revisions`)
 }
 
-export async function exportOf82Pdf(fileId: string, formId: string, filename = 'OF82-raw-data-quality-check.pdf') {
+export async function exportFormPdf(fileId: string, formId: string, filename = 'processing-form.pdf') {
   const res = await fetch(`${API_BASE}/processing-files/${fileId}/forms/${formId}/export.pdf`, {
     credentials: 'include',
   })
@@ -74,11 +81,14 @@ export async function exportOf82Pdf(fileId: string, formId: string, filename = '
     }
     throw new ApiError(res.status, String(detail))
   }
+  const disposition = res.headers.get('Content-Disposition') ?? ''
+  const matched = /filename="([^"]+)"/i.exec(disposition)
+  const downloadName = matched?.[1]?.trim() || filename
   const blob = await res.blob()
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
-  a.download = filename
+  a.download = downloadName
   document.body.appendChild(a)
   a.click()
   a.remove()

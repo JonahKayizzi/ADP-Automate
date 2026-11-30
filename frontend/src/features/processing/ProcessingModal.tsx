@@ -5,7 +5,8 @@ import { ApiError } from '@/services/api'
 import * as processingApi from '@/services/processingApi'
 import type { FormSummary, ProcessingFile } from '@/types/processing'
 import { FormEditor } from './FormEditors'
-import { Field, TextInput } from './formControls'
+import { Field, TextInput, asString } from './formControls'
+import { RevisionHistory } from './RevisionHistory'
 
 type Props = {
   file: ProcessingFile
@@ -23,6 +24,19 @@ function shortStepLabel(formCode: string, formTitle: string) {
   return formTitle.split('(')[0].trim()
 }
 
+function supportsCheckAttempts(formCode: string) {
+  return formCode.endsWith('/OF/82') || formCode.endsWith('/OF/83c') || formCode.endsWith('/OF/83d')
+}
+
+function isProgressiveForm(formCode: string) {
+  return formCode.endsWith('/OF/83c')
+}
+
+function exportFilename(formCode: string, ownerType: string, ownerId: string) {
+  const short = formCode.split('/').slice(-1)[0] || 'form'
+  return `${short}-${ownerType}-${ownerId.slice(0, 8)}.pdf`
+}
+
 export function ProcessingModal({ file, initialStep, canEdit, onClose }: Props) {
   const { user } = useAuth()
   const qc = useQueryClient()
@@ -33,8 +47,10 @@ export function ProcessingModal({ file, initialStep, canEdit, onClose }: Props) 
   const [error, setError] = useState('')
   const [confirmRevise, setConfirmRevise] = useState(false)
   const [confirmClearSignatures, setConfirmClearSignatures] = useState(false)
+  const [confirmCheckAttempt, setConfirmCheckAttempt] = useState(false)
   const [signerName, setSignerName] = useState(user?.displayName ?? '')
   const [designation, setDesignation] = useState(user?.designation ?? '')
+  const [exporting, setExporting] = useState(false)
 
   const detail = useQuery({
     queryKey: ['processing-form', file.id, formSummary.id],
@@ -47,6 +63,7 @@ export function ProcessingModal({ file, initialStep, canEdit, onClose }: Props) 
       setError('')
       setConfirmRevise(false)
       setConfirmClearSignatures(false)
+      setConfirmCheckAttempt(false)
     }
   }, [detail.data])
 
@@ -107,6 +124,20 @@ export function ProcessingModal({ file, initialStep, canEdit, onClose }: Props) 
       setError(err instanceof ApiError ? err.detail : 'Could not clear signatures.'),
   })
 
+  const checkAttempt = useMutation({
+    mutationFn: () => processingApi.newCheckAttempt(file.id, formSummary.id),
+    onSuccess: async (data) => {
+      setConfirmCheckAttempt(false)
+      setPayload(data.payload)
+      await invalidate()
+      await qc.invalidateQueries({ queryKey: ['processing-revisions', file.id, formSummary.id] })
+      setError('')
+      setToast('Previous check archived. You can start another check.')
+    },
+    onError: (err) =>
+      setError(err instanceof ApiError ? err.detail : 'Could not start a new check attempt.'),
+  })
+
   const revisions = useQuery({
     queryKey: ['processing-revisions', file.id, formSummary.id],
     queryFn: () => processingApi.listFormRevisions(file.id, formSummary.id),
@@ -114,8 +145,47 @@ export function ProcessingModal({ file, initialStep, canEdit, onClose }: Props) 
 
   const locked = detail.data?.locked ?? false
   const signatures = detail.data?.signatures ?? []
+  const progressive = isProgressiveForm(formSummary.formCode)
   const partiallySigned = !locked && signatures.some((s) => s.signed)
-  const fieldsLocked = locked || !canEdit || partiallySigned
+  // Progressive OF/83c stays editable after earlier sign-offs so the next checker can act.
+  const fieldsLocked = locked || !canEdit || (partiallySigned && !progressive)
+  const canSave =
+    canEdit && !locked && (!partiallySigned || progressive)
+  const showCheckAttempt = canEdit && supportsCheckAttempts(formSummary.formCode) && !locked
+  const of83aExport =
+    formSummary.formCode.endsWith('/OF/83a') &&
+    (formSummary.status === 'Signed off' ||
+      asString(payload.entryMode) === 'fill' ||
+      (!payload.providedByUpload && asString(payload.entryMode) !== 'upload'))
+  const canExportPdf =
+    of83aExport ||
+    (formSummary.status === 'Signed off' &&
+      (formSummary.formCode.endsWith('/OF/82') ||
+        formSummary.formCode.endsWith('/OF/83c') ||
+        formSummary.formCode.endsWith('/OF/83d')))
+
+  async function onExport() {
+    setExporting(true)
+    setError('')
+    try {
+      // Backend returns either the attached meta data file or a generated PDF (fill mode only).
+      await processingApi.exportFormPdf(
+        file.id,
+        formSummary.id,
+        exportFilename(formSummary.formCode, file.ownerType, file.ownerId)
+      )
+      setToast(
+        formSummary.formCode.endsWith('/OF/83a') &&
+          (Boolean(payload.providedByUpload) || asString(payload.entryMode) === 'upload')
+          ? 'Attached meta data form downloaded.'
+          : 'PDF downloaded.'
+      )
+    } catch (err) {
+      setError(err instanceof ApiError ? err.detail : 'Could not export the PDF.')
+    } finally {
+      setExporting(false)
+    }
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-6">
@@ -201,10 +271,16 @@ export function ProcessingModal({ file, initialStep, canEdit, onClose }: Props) 
               Signed off — this form is locked.
             </div>
           ) : null}
-          {partiallySigned ? (
+          {partiallySigned && !progressive ? (
             <div className="mb-3 rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-ink">
               A signature is recorded. Form answers are locked so the next person can confirm. To change
               answers, clear signatures first.
+            </div>
+          ) : null}
+          {partiallySigned && progressive ? (
+            <div className="mb-3 rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-ink">
+              Progressive checks: only the next level&apos;s actions are editable. A different account
+              must complete each check (4-eye / 6-eye).
             </div>
           ) : null}
           {detail.isLoading ? <p className="text-sm text-muted">Loading form…</p> : null}
@@ -218,7 +294,10 @@ export function ProcessingModal({ file, initialStep, canEdit, onClose }: Props) 
                 ownerType: file.ownerType,
                 ownerId: file.ownerId,
                 recordKind: file.recordKind,
-                canEdit: canEdit && !partiallySigned,
+                canEdit: canEdit && (!partiallySigned || progressive),
+                signatures,
+                fileId: file.id,
+                formId: formSummary.id,
               }}
             />
           ) : null}
@@ -271,36 +350,39 @@ export function ProcessingModal({ file, initialStep, canEdit, onClose }: Props) 
             ))}
           </div>
 
-          {(revisions.data?.length ?? 0) > 0 ? (
-            <div className="mt-6 space-y-2 border-t pt-4">
-              <h3 className="font-display text-base font-semibold">Previous revisions</h3>
-              <ul className="space-y-2">
-                {revisions.data!.map((rev) => (
-                  <li key={rev.id} className="rounded-md border bg-slate-50 px-3 py-2 text-sm">
-                    <p className="font-semibold">
-                      Revision {rev.revisionNumber}
-                      <span className="ml-2 text-xs font-normal text-muted">
-                        by {rev.revisedByAccount} ·{' '}
-                        {new Intl.DateTimeFormat('en-GB', {
-                          dateStyle: 'medium',
-                          timeStyle: 'short',
-                        }).format(new Date(rev.revisedAt))}
-                      </span>
-                    </p>
-                    <p className="mt-1 text-xs text-muted">
-                      {(rev.signatures ?? []).filter((s) => s.signed).length} signature(s) archived
-                      with the signed payload
-                    </p>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
+          <RevisionHistory revisions={revisions.data ?? []} formCode={formSummary.formCode} />
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t px-5 py-3">
           <p className="max-w-xl text-[11px] text-muted">{detail.data?.controlledNotice}</p>
           <div className="flex flex-wrap gap-2">
+            {canExportPdf ? (
+              <button
+                type="button"
+                className="rounded-md border px-3 py-2 text-sm font-semibold disabled:opacity-60"
+                disabled={exporting}
+                onClick={() => void onExport()}
+              >
+                {exporting ? 'Exporting…' : 'Export PDF'}
+              </button>
+            ) : null}
+            {showCheckAttempt ? (
+              <button
+                type="button"
+                className="rounded-md border border-amber-300 px-3 py-2 text-sm text-amber-900"
+                disabled={checkAttempt.isPending}
+                onClick={() => {
+                  if (confirmCheckAttempt) checkAttempt.mutate()
+                  else setConfirmCheckAttempt(true)
+                }}
+              >
+                {confirmCheckAttempt
+                  ? 'Confirm archive & new check'
+                  : checkAttempt.isPending
+                    ? 'Archiving…'
+                    : 'Did not pass — new check'}
+              </button>
+            ) : null}
             {canEdit && locked ? (
               <button
                 type="button"
@@ -313,7 +395,7 @@ export function ProcessingModal({ file, initialStep, canEdit, onClose }: Props) 
                 {confirmRevise ? 'Confirm revise' : 'Revise form'}
               </button>
             ) : null}
-            {canEdit && partiallySigned ? (
+            {canEdit && partiallySigned && !progressive ? (
               <button
                 type="button"
                 className="rounded-md border border-red-200 px-3 py-2 text-sm text-danger"
@@ -330,7 +412,7 @@ export function ProcessingModal({ file, initialStep, canEdit, onClose }: Props) 
                     : 'Clear signatures to edit'}
               </button>
             ) : null}
-            {canEdit && !locked && !partiallySigned ? (
+            {canSave ? (
               <button
                 type="button"
                 className="rounded-md bg-brand px-3 py-2 text-sm font-semibold text-white disabled:opacity-60"

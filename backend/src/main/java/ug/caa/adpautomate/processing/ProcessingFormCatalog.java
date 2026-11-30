@@ -3,6 +3,7 @@ package ug.caa.adpautomate.processing;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 final class ProcessingFormCatalog {
@@ -140,6 +141,8 @@ final class ProcessingFormCatalog {
         "tool",
         "toolVersion"
     );
+    payload.put("entryMode", "fill");
+    payload.put("providedByUpload", false);
     return payload;
   }
 
@@ -153,10 +156,13 @@ final class ProcessingFormCatalog {
 
   static Map<String, Object> normalizePayload(String formCode, Map<String, Object> stored, String recordKind) {
     if (formCode != null && formCode.endsWith("/OF/83c")) {
-      return normalizeOf83c(stored);
+      return normalizeOf83c(stored, recordKind);
     }
     if (formCode != null && formCode.endsWith("/OF/82")) {
       return normalizeOf82(stored, recordKind);
+    }
+    if (formCode != null && formCode.endsWith("/OF/83d")) {
+      return normalizeOf83d(stored, recordKind);
     }
     Map<String, Object> template = templateFor(formCode);
     if (template == null) {
@@ -168,6 +174,12 @@ final class ProcessingFormCatalog {
         if (stored.containsKey(key) && stored.get(key) != null) {
           merged.put(key, stored.get(key));
         }
+      }
+      if (stored.containsKey("providedByUpload")) {
+        merged.put("providedByUpload", stored.get("providedByUpload"));
+      }
+      if (stored.containsKey("entryMode")) {
+        merged.put("entryMode", stored.get("entryMode"));
       }
     }
     return merged;
@@ -307,12 +319,17 @@ final class ProcessingFormCatalog {
   }
 
   @SuppressWarnings("unchecked")
-  private static Map<String, Object> normalizeOf83c(Map<String, Object> stored) {
+  private static Map<String, Object> normalizeOf83c(Map<String, Object> stored, String recordKind) {
     Map<String, Object> template = emptyOf83c();
+    boolean notam = isNotamRecord(recordKind);
     if (stored == null) {
+      template.put("systems", filterSystemsForRecord((List<Map<String, Object>>) template.get("systems"), notam));
       return template;
     }
-    List<Map<String, Object>> templateSystems = (List<Map<String, Object>>) template.get("systems");
+    List<Map<String, Object>> templateSystems = filterSystemsForRecord(
+        (List<Map<String, Object>>) template.get("systems"),
+        notam
+    );
     List<Map<String, Object>> storedSystems = stored.get("systems") instanceof List<?> list
         ? (List<Map<String, Object>>) (List<?>) list
         : List.of();
@@ -377,25 +394,65 @@ final class ProcessingFormCatalog {
   private static List<Map<String, Object>> defaultSystems() {
     List<Map<String, Object>> systems = new ArrayList<>();
     systems.add(system("AIM Static Database", List.of(
-        "Insert data", "Edit data", "1st check", "Confirm 1st check", "2nd check", "Confirm 2nd check"
+        "Insert AIM Static Database Data",
+        "Delete AIM Static Database Data",
+        "Edit AIM Static Database Data",
+        "1st Check",
+        "Confirm 1st Check edits",
+        "2nd Check",
+        "Confirm 2nd Check edits"
     )));
     systems.add(system("ACM", List.of(
-        "Insert data", "Edit data", "1st check", "Confirm"
+        "Update Chart",
+        "Create Chart",
+        "Delete Chart",
+        "1st Check",
+        "Confirm 1st Check edits",
+        "2nd Check",
+        "Confirm 2nd Check edits"
     )));
     systems.add(system("Framemaker Text", List.of(
-        "Insert / update text", "Edit", "1st check", "Confirm"
+        "Add Text",
+        "Delete Text",
+        "Edit Text",
+        "1st Check",
+        "Confirm 1st Check edits",
+        "2nd Check",
+        "Confirm 2nd Check edits"
     )));
     systems.add(system("Graphics", List.of(
-        "Insert / update graphic", "Edit", "1st check", "Confirm"
+        "Add Graphics",
+        "Delete",
+        "Edit Graphics",
+        "1st Check",
+        "Confirm 1st Check edits",
+        "2nd Check",
+        "Confirm 2nd Check edits"
     )));
     systems.add(system("AIP-AIM Static Database Data Linkage", List.of(
-        "Link features", "Verify linkage", "1st check", "Confirm"
+        "Link AIP Text to AIM Static Database",
+        "1st Check",
+        "Confirm 1st Check edits",
+        "2nd Check",
+        "Confirm 2nd Check edits"
     )));
     systems.add(system("Esri Database", List.of(
-        "Insert data", "Edit data", "1st check", "Confirm"
+        "Insert Esri Database Data",
+        "Delete Esri Database Data",
+        "Edit Esri Database Data",
+        "1st Check",
+        "Confirm 1st Check edits",
+        "2nd Check",
+        "Confirm 2nd Check edits"
     )));
     systems.add(system("AIS Static Database", List.of(
-        "Insert data", "Edit data", "1st check", "Confirm"
+        "Insert AIS Static Database Data",
+        "Delete AIS Static Database Data",
+        "Edit AIS Static Database Data",
+        "1st Check",
+        "Confirm 1st Check edits",
+        "2nd Check",
+        "Confirm 2nd Check edits"
     )));
     systems.add(system("NOTAM", List.of(
         "Prepare NOTAM promulgation form",
@@ -404,10 +461,29 @@ final class ProcessingFormCatalog {
         "2nd check promulgation form",
         "Confirm 2nd check edits"
     )));
-    systems.add(system("Data sets", List.of(
-        "Prepare data set", "Validate data set", "1st check", "Confirm"
+    systems.add(system("DATA SETS", List.of(
+        "Generate dataset",
+        "1st check",
+        "Confirm 1st check",
+        "2nd check",
+        "Confirm 2nd check edits"
     )));
     return systems;
+  }
+
+  /** Step level: 1 = updater, 2 = 1st checker, 3 = 2nd checker. */
+  static int of83cStepLevel(String stepLabel) {
+    if (stepLabel == null) {
+      return 1;
+    }
+    String lower = stepLabel.toLowerCase(Locale.ROOT);
+    if (lower.contains("2nd")) {
+      return 3;
+    }
+    if (lower.contains("1st")) {
+      return 2;
+    }
+    return 1;
   }
 
   private static Map<String, Object> system(String name, List<String> stepLabels) {
@@ -440,6 +516,20 @@ final class ProcessingFormCatalog {
   }
 
   private static FormDef of83d(String recordKind) {
+    return new FormDef(
+        4,
+        "UCAA/DANS/AIM/OF/83d",
+        "AIS product quality check (Part II)",
+        "Controlled document — MANSOPS Part III (Rev 04, 01/08/2023)",
+        List.of(
+            new SlotDef("productCheckedBy", "AIS product quality checked by"),
+            new SlotDef("productConfirmedBy", "AIS product quality check confirmed by")
+        ),
+        emptyOf83d(recordKind)
+    );
+  }
+
+  static Map<String, Object> emptyOf83d(String recordKind) {
     Map<String, Object> payload = new LinkedHashMap<>();
     payload.put("affectedSection", "");
     payload.put("approver", "");
@@ -454,19 +544,69 @@ final class ProcessingFormCatalog {
     payload.put("publicationDate", "");
     payload.put("fileType", "");
     payload.put("applicableRegulations", "");
+    payload.put("accuracyComment", "");
+    payload.put("resolutionComment", "");
+    payload.put("traceabilityComment", "");
+    payload.put("timelinessComment", "");
+    payload.put("formatComment", "");
     payload.put("completeness", defaultCompleteness(recordKind, true));
     payload.put("confidenceLevel", "");
-    return new FormDef(
-        4,
-        "UCAA/DANS/AIM/OF/83d",
-        "AIS product quality check (Part II)",
-        "Controlled document — MANSOPS Part III (Rev 04, 01/08/2023)",
-        List.of(
-            new SlotDef("productCheckedBy", "AIS product quality checked by"),
-            new SlotDef("productConfirmedBy", "AIS product quality check confirmed by")
-        ),
-        payload
-    );
+    payload.put("confidenceManual", true);
+    return payload;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> normalizeOf83d(Map<String, Object> stored, String recordKind) {
+    Map<String, Object> template = emptyOf83d(recordKind);
+    if (stored == null) {
+      return template;
+    }
+    Map<String, Object> merged = new LinkedHashMap<>(template);
+    for (String key : template.keySet()) {
+      if ("completeness".equals(key)) {
+        continue;
+      }
+      if (stored.containsKey(key) && stored.get(key) != null) {
+        merged.put(key, stored.get(key));
+      }
+    }
+    List<Map<String, Object>> templateRows = (List<Map<String, Object>>) template.get("completeness");
+    List<Map<String, Object>> storedRows = stored.get("completeness") instanceof List<?> list
+        ? (List<Map<String, Object>>) (List<?>) list
+        : List.of();
+    List<Map<String, Object>> mergedRows = new ArrayList<>();
+    for (Map<String, Object> rowTemplate : templateRows) {
+      String item = String.valueOf(rowTemplate.get("item"));
+      Map<String, Object> row = new LinkedHashMap<>(rowTemplate);
+      for (Map<String, Object> storedRow : storedRows) {
+        if (item.equals(String.valueOf(storedRow.get("item"))) && storedRow.get("value") != null) {
+          row.put("value", storedRow.get("value"));
+          break;
+        }
+      }
+      mergedRows.add(row);
+    }
+    merged.put("completeness", mergedRows);
+    return merged;
+  }
+
+  private static boolean isNotamRecord(String recordKind) {
+    return recordKind != null && recordKind.toUpperCase(Locale.ROOT).contains("NOTAM");
+  }
+
+  private static List<Map<String, Object>> filterSystemsForRecord(
+      List<Map<String, Object>> systems,
+      boolean notam
+  ) {
+    List<Map<String, Object>> filtered = new ArrayList<>();
+    for (Map<String, Object> system : systems) {
+      String name = String.valueOf(system.get("name"));
+      boolean isNotamSystem = "NOTAM".equalsIgnoreCase(name);
+      if (notam ? isNotamSystem : !isNotamSystem) {
+        filtered.add(system);
+      }
+    }
+    return filtered;
   }
 
   private static List<Map<String, Object>> defaultCompleteness(String recordKind, boolean productQc) {
@@ -521,38 +661,42 @@ final class ProcessingFormCatalog {
   private static List<String> productCompletenessItems(String column) {
     if ("AIC".equals(column)) {
       return List.of(
-          "Serial number",
-          "Title of AIC",
-          "Effective date",
-          "End date or PERM",
-          "Subject / purpose stated",
-          "References complete",
+          "Serial number, consecutive and based on calendar year",
+          "Letter identifying the series of AIC",
           "Publication date",
-          "Distribution list"
+          "Continuous numbering of the AIC based on the colour",
+          "Distinctive colour of AIC pages according to their subject matter",
+          "Title of AIC",
+          "A statement that the AIC is promulgated for information, guidance and necessary action",
+          "A statement indicating AIC being replaced",
+          "The statement \"By direction of:\" at the end of the AIC"
       );
     }
     if ("AIP AMDT".equals(column)) {
       return List.of(
-          "Serial number",
-          "Title of AIP AMDT",
-          "Affected section in the AIP",
-          "Effective date",
-          "Checklist of pages",
-          "Publication date",
-          "AIRAC ident (if AIRAC)",
-          "References / cancelled pages"
+          "Serial numbers, consecutive and based on calendar year",
+          "Distinctive cover pages to allow easy identification of AIRAC and regular AIP amendment content",
+          "Checklist of pages containing page number/chart title",
+          "publication date",
+          "Page header containing the cycle's effective date and page number",
+          "Page footer containing the issuing authority, amendment type and number",
+          "Reference to the series and number of the NOTAM being replaced",
+          "Reference to the SUP(s) being replaced",
+          "Record of AIP amendments",
+          "Record of AIP supplements",
+          "A brief indication of the subjects affected by the amendment on the AIP Amendment cover sheet"
       );
     }
     return List.of(
-        "Serial number",
-        "Distinctive pages",
-        "Title of AIP [AIRAC] SUP",
-        "Affected section in the AIP",
-        "Effective date and end time",
-        "Reference to NOTAM being cancelled",
+        "Serial number, consecutive and based on calendar year",
+        "Distinctive pages to allow easy identification from the regular AIP content",
+        "Reference to the series and number of the NOTAM being cancelled/replaced",
         "A publication date for AIP SUP",
         "A publication and effective date for AIRAC AIP SUP",
-        "Reference to SUP(s) being replaced"
+        "Title of AIP (AIRAC) SUP",
+        "Affected section in the AIP",
+        "Reference to the SUP(s) being replaced or superseded",
+        "Effective date and end time"
     );
   }
 

@@ -5,9 +5,11 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ug.caa.adpautomate.account.AccountRole;
+import org.springframework.core.io.Resource;
 import ug.caa.adpautomate.attachment.Attachment;
 import ug.caa.adpautomate.attachment.AttachmentOwnerType;
 import ug.caa.adpautomate.attachment.AttachmentRepository;
+import ug.caa.adpautomate.attachment.LocalFileStorage;
 import ug.caa.adpautomate.audit.AuditService;
 import ug.caa.adpautomate.auth.AccountPrincipal;
 import ug.caa.adpautomate.auth.AuthService;
@@ -16,6 +18,7 @@ import ug.caa.adpautomate.notam.NotamRepository;
 import ug.caa.adpautomate.processing.ProcessingFormCatalog.FormDef;
 import ug.caa.adpautomate.processing.ProcessingFormCatalog.SlotDef;
 import ug.caa.adpautomate.processing.dto.ProcessingDtos.FormDetail;
+import ug.caa.adpautomate.processing.dto.ProcessingDtos.FormExport;
 import ug.caa.adpautomate.processing.dto.ProcessingDtos.FormRevisionResponse;
 import ug.caa.adpautomate.processing.dto.ProcessingDtos.FormSummary;
 import ug.caa.adpautomate.processing.dto.ProcessingDtos.ProcessingFileResponse;
@@ -28,12 +31,14 @@ import ug.caa.adpautomate.publication.PublicationStatus;
 import ug.caa.adpautomate.web.ApiException;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -48,6 +53,7 @@ public class ProcessingFileService {
   private final NotamRepository notams;
   private final PublicationRepository publications;
   private final AttachmentRepository attachments;
+  private final LocalFileStorage storage;
   private final AuditService auditService;
   private final ObjectMapper objectMapper;
 
@@ -59,6 +65,7 @@ public class ProcessingFileService {
       NotamRepository notams,
       PublicationRepository publications,
       AttachmentRepository attachments,
+      LocalFileStorage storage,
       AuditService auditService,
       ObjectMapper objectMapper
   ) {
@@ -69,6 +76,7 @@ public class ProcessingFileService {
     this.notams = notams;
     this.publications = publications;
     this.attachments = attachments;
+    this.storage = storage;
     this.auditService = auditService;
     this.objectMapper = objectMapper;
   }
@@ -79,12 +87,14 @@ public class ProcessingFileService {
     String recordKind = resolveRecordKind(ownerType, ownerId);
     ProcessingFile file = files.findByOwnerTypeAndOwnerIdAndRetiredFalse(ownerType, ownerId)
         .orElseGet(() -> createFile(ownerType, ownerId, recordKind));
+    syncOf83aWhenMetadataAttached(file);
     return toFileResponse(file);
   }
 
-  @Transactional(readOnly = true)
+  @Transactional
   public FormDetail getForm(UUID fileId, UUID formId) {
     ProcessingFile file = requireFile(fileId);
+    syncOf83aWhenMetadataAttached(file);
     ProcessingForm form = requireForm(file.getId(), formId);
     return toFormDetail(form, file);
   }
@@ -113,7 +123,8 @@ public class ProcessingFileService {
     boolean payloadChanged = !payloadEquals(existing, payload);
 
     boolean hadSignatures = false;
-    if (payloadChanged) {
+    // OF/83c is progressive (update → 1st check → 2nd check); keep prior signatures when checkers save.
+    if (payloadChanged && !isProgressiveCheckForm(form.getFormCode())) {
       hadSignatures = clearSignaturesIfPresent(form.getId());
     }
 
@@ -247,6 +258,13 @@ public class ProcessingFileService {
     AccountPrincipal actor = requireEditor();
     ProcessingFile file = requireFile(fileId);
     ProcessingForm form = requireForm(file.getId(), formId);
+    if (form.getStatus() != ProcessingFormStatus.SIGNED_OFF) {
+      throw new ApiException(
+          HttpStatus.CONFLICT,
+          "validation",
+          "Only a signed-off form can be revised. Use New check attempt for a failed or incomplete check."
+      );
+    }
     archiveRevision(form, actor.getUsername());
     clearSignatures(form.getId());
     form.setStatus(ProcessingFormStatus.IN_PROGRESS);
@@ -261,7 +279,59 @@ public class ProcessingFileService {
         form.getId().toString(),
         Map.of("formCode", form.getFormCode(), "fileId", file.getId().toString())
     );
-    return toFormDetail(form);
+    return toFormDetail(form, file);
+  }
+
+  /**
+   * Archive the current check attempt (payload + signatures) and reopen for another check.
+   * Used when Raw Data QC / Processing / Product QC does not pass and must be redone.
+   */
+  @Transactional
+  public FormDetail newCheckAttempt(UUID fileId, UUID formId) {
+    AccountPrincipal actor = requireEditor();
+    ProcessingFile file = requireFile(fileId);
+    ProcessingForm form = requireForm(file.getId(), formId);
+    if (!supportsCheckAttempts(form.getFormCode())) {
+      throw new ApiException(
+          HttpStatus.BAD_REQUEST,
+          "validation",
+          "New check attempts apply to Raw Data QC, Raw Data Processing, and Product QC only."
+      );
+    }
+    List<ProcessingSignature> slots = signatures.findByFormIdOrderBySlotKeyAsc(form.getId());
+    boolean anyProgress = form.getStatus() == ProcessingFormStatus.SIGNED_OFF
+        || form.getStatus() == ProcessingFormStatus.IN_PROGRESS
+        || slots.stream().anyMatch(ProcessingSignature::isSigned);
+    if (!anyProgress) {
+      throw new ApiException(
+          HttpStatus.BAD_REQUEST,
+          "validation",
+          "There is nothing to archive yet. Save or sign the form first."
+      );
+    }
+    forceArchiveRevision(form, actor.getUsername());
+    clearSignatures(form.getId());
+    form.setStatus(ProcessingFormStatus.IN_PROGRESS);
+    form.setUpdatedAt(Instant.now());
+    form.setUpdatedByAccount(actor.getUsername());
+    forms.save(form);
+    file.setUpdatedAt(Instant.now());
+    files.save(file);
+    auditService.record(
+        "processing.form.check_attempt",
+        "processing_form",
+        form.getId().toString(),
+        Map.of("formCode", form.getFormCode(), "fileId", file.getId().toString())
+    );
+    return toFormDetail(form, file);
+  }
+
+  private static boolean supportsCheckAttempts(String formCode) {
+    return formCode != null && (
+        formCode.endsWith("/OF/82")
+            || formCode.endsWith("/OF/83c")
+            || formCode.endsWith("/OF/83d")
+    );
   }
 
   @Transactional(readOnly = true)
@@ -287,6 +357,11 @@ public class ProcessingFileService {
     if (!anySigned && form.getStatus() != ProcessingFormStatus.SIGNED_OFF) {
       return;
     }
+    forceArchiveRevision(form, actorUsername);
+  }
+
+  private void forceArchiveRevision(ProcessingForm form, String actorUsername) {
+    List<ProcessingSignature> slots = signatures.findByFormIdOrderBySlotKeyAsc(form.getId());
     int next = revisions.findFirstByFormIdOrderByRevisionNumberDesc(form.getId())
         .map(r -> r.getRevisionNumber() + 1)
         .orElse(1);
@@ -496,30 +571,226 @@ public class ProcessingFileService {
 
   @Transactional(readOnly = true)
   public byte[] exportOf82Pdf(UUID fileId, UUID formId) {
+    return exportForm(fileId, formId).body();
+  }
+
+  @Transactional(readOnly = true)
+  public byte[] exportFormPdf(UUID fileId, UUID formId) {
+    return exportForm(fileId, formId).body();
+  }
+
+  @Transactional(readOnly = true)
+  public FormExport exportForm(UUID fileId, UUID formId) {
     ProcessingFile file = requireFile(fileId);
     ProcessingForm form = requireForm(file.getId(), formId);
-    if (form.getFormCode() == null || !form.getFormCode().endsWith("/OF/82")) {
-      throw new ApiException(HttpStatus.BAD_REQUEST, "validation", "Only OF/82 forms can be exported as PDF.");
+    String code = form.getFormCode() == null ? "" : form.getFormCode();
+    FormDetail detail = toFormDetail(form, file);
+    try {
+      if (code.endsWith("/OF/82")) {
+        requireSignedOffForExport(form, "raw data quality check");
+        return new FormExport(
+            Of82PdfExporter.export(
+                detail.formCode(),
+                detail.formTitle(),
+                file.getRecordKind(),
+                detail.payload(),
+                detail.signatures()
+            ),
+            "OF82-raw-data-quality-check.pdf",
+            "application/pdf"
+        );
+      }
+      if (code.endsWith("/OF/83a")) {
+        return exportOf83a(file, detail);
+      }
+      if (code.endsWith("/OF/83c")) {
+        requireSignedOffForExport(form, "raw data processing form");
+        return new FormExport(
+            Of83cPdfExporter.export(detail.formCode(), detail.payload(), detail.signatures()),
+            "OF83c-raw-data-processing.pdf",
+            "application/pdf"
+        );
+      }
+      if (code.endsWith("/OF/83d")) {
+        requireSignedOffForExport(form, "product quality check");
+        return new FormExport(
+            Of83dPdfExporter.export(
+                detail.formCode(),
+                file.getRecordKind(),
+                detail.payload(),
+                detail.signatures()
+            ),
+            "OF83d-product-quality-check.pdf",
+            "application/pdf"
+        );
+      }
+      throw new ApiException(HttpStatus.BAD_REQUEST, "validation", "PDF export is not available for this form.");
+    } catch (IOException ex) {
+      throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "export", "Could not generate the PDF export.");
     }
+  }
+
+  private FormExport exportOf83a(ProcessingFile file, FormDetail detail) throws IOException {
+    boolean uploadMode = Boolean.TRUE.equals(detail.payload().get("providedByUpload"))
+        || "upload".equalsIgnoreCase(String.valueOf(detail.payload().get("entryMode")));
+    Optional<Attachment> attached = findMetadataAttachment(file);
+    if (uploadMode || attached.isPresent()) {
+      Attachment meta = attached.orElseThrow(() -> new ApiException(
+          HttpStatus.BAD_REQUEST,
+          "validation",
+          "No meta data form is attached under Production files."
+      ));
+      Resource resource = storage.load(meta.getStorageKey());
+      try (InputStream in = resource.getInputStream()) {
+        String filename = meta.getOriginalFilename() == null || meta.getOriginalFilename().isBlank()
+            ? "metadata-form.pdf"
+            : meta.getOriginalFilename();
+        String contentType = meta.getContentType() == null || meta.getContentType().isBlank()
+            ? "application/octet-stream"
+            : meta.getContentType();
+        return new FormExport(in.readAllBytes(), filename, contentType);
+      }
+    }
+    // Generated PDF only when the form was filled digitally (not uploaded).
+    return new FormExport(
+        Of83aPdfExporter.export(detail.formCode(), detail.payload(), detail.signatures()),
+        "OF83a-aip-meta-data-form.pdf",
+        "application/pdf"
+    );
+  }
+
+  /**
+   * Keep OF/83a in sync with the Production-files meta data attachment:
+   * attached → signed off; removed after an attachment-driven sign-off → in progress again.
+   */
+  @Transactional
+  public void syncOf83aForOwner(String ownerTypeLabel, UUID ownerId) {
+    ProcessingOwnerType ownerType;
+    try {
+      ownerType = parseOwner(ownerTypeLabel);
+    } catch (ApiException ex) {
+      return;
+    }
+    files.findByOwnerTypeAndOwnerIdAndRetiredFalse(ownerType, ownerId)
+        .ifPresent(this::syncOf83aWhenMetadataAttached);
+  }
+
+  private void syncOf83aWhenMetadataAttached(ProcessingFile file) {
+    if (file == null) {
+      return;
+    }
+    Optional<ProcessingForm> of83a = forms.findByProcessingFileIdOrderByStepNumberAsc(file.getId()).stream()
+        .filter(f -> f.getFormCode() != null && f.getFormCode().endsWith("/OF/83a"))
+        .findFirst();
+    if (of83a.isEmpty()) {
+      return;
+    }
+    ProcessingForm form = of83a.get();
+    boolean attached = attachedSlots(file).contains("metadata_form");
+    Map<String, Object> payload =
+        ProcessingFormCatalog.normalizePayload(form.getFormCode(), form.getPayload(), file.getRecordKind());
+    List<ProcessingSignature> slots = signatures.findByFormIdOrderBySlotKeyAsc(form.getId());
+    boolean uploadDriven = isUploadDrivenOf83a(payload, slots);
+    Instant now = Instant.now();
+
+    if (attached) {
+      payload.put("entryMode", "upload");
+      payload.put("providedByUpload", true);
+      form.setPayload(payload);
+      for (ProcessingSignature slot : slots) {
+        if (!slot.isSigned()) {
+          slot.setSignerName("Attached meta data form");
+          slot.setDesignation("Production files");
+          slot.setSignedAt(now);
+          slot.setSignedByAccount("system");
+        }
+      }
+      signatures.saveAll(slots);
+      if (form.getStatus() != ProcessingFormStatus.SIGNED_OFF) {
+        form.setStatus(ProcessingFormStatus.SIGNED_OFF);
+        form.setUpdatedAt(now);
+        form.setUpdatedByAccount("system");
+        forms.save(form);
+        file.setUpdatedAt(now);
+        files.save(file);
+        auditService.record(
+            "processing.form.metadata_attached_signoff",
+            "processing_form",
+            form.getId().toString(),
+            Map.of("formCode", form.getFormCode(), "fileId", file.getId().toString())
+        );
+      } else {
+        forms.save(form);
+      }
+      return;
+    }
+
+    // Attachment removed: reverse an attachment-driven sign-off back to in progress.
+    if (!uploadDriven && form.getStatus() != ProcessingFormStatus.SIGNED_OFF) {
+      return;
+    }
+    if (!uploadDriven) {
+      // Digitally filled/signed OF/83a — leave alone when no attachment is present.
+      return;
+    }
+
+    clearSignatures(form.getId());
+    payload.put("entryMode", "fill");
+    payload.put("providedByUpload", false);
+    form.setPayload(payload);
+    form.setStatus(ProcessingFormStatus.IN_PROGRESS);
+    form.setUpdatedAt(now);
+    form.setUpdatedByAccount("system");
+    forms.save(form);
+    file.setUpdatedAt(now);
+    files.save(file);
+    auditService.record(
+        "processing.form.metadata_removed_reopen",
+        "processing_form",
+        form.getId().toString(),
+        Map.of("formCode", form.getFormCode(), "fileId", file.getId().toString())
+    );
+  }
+
+  private static boolean isUploadDrivenOf83a(
+      Map<String, Object> payload,
+      List<ProcessingSignature> slots
+  ) {
+    if (Boolean.TRUE.equals(payload.get("providedByUpload"))) {
+      return true;
+    }
+    if ("upload".equalsIgnoreCase(String.valueOf(payload.get("entryMode")))) {
+      return true;
+    }
+    return slots.stream().anyMatch(s ->
+        s.isSigned()
+            && "system".equalsIgnoreCase(s.getSignedByAccount())
+            && "Attached meta data form".equalsIgnoreCase(String.valueOf(s.getSignerName()))
+    );
+  }
+
+  private Optional<Attachment> findMetadataAttachment(ProcessingFile file) {
+    AttachmentOwnerType ownerType = file.getOwnerType() == ProcessingOwnerType.NOTAM
+        ? AttachmentOwnerType.NOTAM
+        : AttachmentOwnerType.PUBLICATION;
+    return attachments
+        .findByOwnerTypeAndOwnerIdAndSlotAndRetiredFalse(ownerType, file.getOwnerId(), "metadata_form")
+        .stream()
+        .findFirst();
+  }
+
+  private static void requireSignedOffForExport(ProcessingForm form, String label) {
     if (form.getStatus() != ProcessingFormStatus.SIGNED_OFF) {
       throw new ApiException(
           HttpStatus.CONFLICT,
           "incomplete",
-          "Export is available only after the raw data quality check is signed off."
+          "Export is available only after the " + label + " is signed off."
       );
     }
-    FormDetail detail = toFormDetail(form, file);
-    try {
-      return Of82PdfExporter.export(
-          detail.formCode(),
-          detail.formTitle(),
-          file.getRecordKind(),
-          detail.payload(),
-          detail.signatures()
-      );
-    } catch (IOException ex) {
-      throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "export", "Could not generate the PDF export.");
-    }
+  }
+
+  private static boolean isProgressiveCheckForm(String formCode) {
+    return formCode != null && formCode.endsWith("/OF/83c");
   }
 
   private void applyAipOf82Rules(
@@ -575,7 +846,7 @@ public class ProcessingFileService {
     if (formCode == null || payload == null) {
       return;
     }
-    if (formCode.endsWith("/OF/82")) {
+    if (formCode.endsWith("/OF/82") || formCode.endsWith("/OF/83d")) {
       Object manual = payload.get("confidenceManual");
       if (Boolean.TRUE.equals(manual) || "true".equalsIgnoreCase(String.valueOf(manual))) {
         Object level = payload.get("confidenceLevel");
@@ -584,8 +855,6 @@ public class ProcessingFileService {
         }
         return;
       }
-    }
-    if (formCode.endsWith("/OF/82") || formCode.endsWith("/OF/83d")) {
       ConfidenceCalculator.Result result = ConfidenceCalculator.calculate(payload);
       payload.put("confidenceLevel", ConfidenceCalculator.formatLevel(result));
     }

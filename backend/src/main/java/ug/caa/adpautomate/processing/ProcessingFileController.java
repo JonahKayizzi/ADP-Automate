@@ -73,6 +73,11 @@ public class ProcessingFileController {
     return processingFileService.clearSignatures(fileId, formId);
   }
 
+  @PostMapping("/{fileId}/forms/{formId}/check-attempt")
+  public FormDetail newCheckAttempt(@PathVariable UUID fileId, @PathVariable UUID formId) {
+    return processingFileService.newCheckAttempt(fileId, formId);
+  }
+
   @GetMapping("/{fileId}/forms/{formId}/revisions")
   public List<FormRevisionResponse> listRevisions(
       @PathVariable UUID fileId,
@@ -83,10 +88,19 @@ public class ProcessingFileController {
 
   @GetMapping("/{fileId}/forms/{formId}/export.pdf")
   public ResponseEntity<byte[]> exportPdf(@PathVariable UUID fileId, @PathVariable UUID formId) {
-    byte[] pdf = processingFileService.exportOf82Pdf(fileId, formId);
+    var export = processingFileService.exportForm(fileId, formId);
+    MediaType mediaType;
+    try {
+      mediaType = MediaType.parseMediaType(export.contentType());
+    } catch (Exception ex) {
+      mediaType = MediaType.APPLICATION_OCTET_STREAM;
+    }
     return ResponseEntity.ok()
-        .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"OF82-raw-data-quality-check.pdf\"")
-        .contentType(MediaType.APPLICATION_PDF)
-        .body(pdf);
+        .header(
+            HttpHeaders.CONTENT_DISPOSITION,
+            "attachment; filename=\"" + export.filename().replace("\"", "") + "\""
+        )
+        .contentType(mediaType)
+        .body(export.body());
   }
 }
