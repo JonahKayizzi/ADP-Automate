@@ -6,6 +6,9 @@ import org.springframework.transaction.annotation.Transactional;
 import ug.caa.adpautomate.account.AccountRole;
 import ug.caa.adpautomate.airac.AiracCalendar;
 import ug.caa.adpautomate.airac.AiracController;
+import ug.caa.adpautomate.attachment.Attachment;
+import ug.caa.adpautomate.attachment.AttachmentOwnerType;
+import ug.caa.adpautomate.attachment.AttachmentRepository;
 import ug.caa.adpautomate.auth.AccountPrincipal;
 import ug.caa.adpautomate.auth.AuthService;
 import ug.caa.adpautomate.publication.dto.PublicationDtos.AiracOption;
@@ -26,9 +29,11 @@ import java.util.UUID;
 public class PublicationService {
 
   private final PublicationRepository publications;
+  private final AttachmentRepository attachments;
 
-  public PublicationService(PublicationRepository publications) {
+  public PublicationService(PublicationRepository publications, AttachmentRepository attachments) {
     this.publications = publications;
+    this.attachments = attachments;
   }
 
   @Transactional(readOnly = true)
@@ -122,10 +127,23 @@ public class PublicationService {
   public void delete(UUID id) {
     AccountPrincipal actor = requireEditor();
     Publication publication = requireActive(id);
+    Instant now = Instant.now();
     publication.setRetired(true);
-    publication.setUpdatedAt(Instant.now());
+    publication.setUpdatedAt(now);
     publication.setUpdatedByAccount(actor.getUsername());
     publications.save(publication);
+
+    List<Attachment> files =
+        attachments.findByOwnerTypeAndOwnerIdAndRetiredFalseOrderByCreatedAtDesc(
+            AttachmentOwnerType.PUBLICATION, id);
+    for (Attachment file : files) {
+      file.setRetired(true);
+      file.setUpdatedAt(now);
+      file.setUpdatedByAccount(actor.getUsername());
+    }
+    if (!files.isEmpty()) {
+      attachments.saveAll(files);
+    }
   }
 
   private void apply(Publication publication, UpsertPublicationRequest request) {

@@ -7,6 +7,7 @@ import ug.caa.adpautomate.account.dto.UserDtos.CreateUserRequest;
 import ug.caa.adpautomate.account.dto.UserDtos.ResetPasswordRequest;
 import ug.caa.adpautomate.account.dto.UserDtos.UpdateUserRequest;
 import ug.caa.adpautomate.account.dto.UserDtos.UserListItem;
+import ug.caa.adpautomate.audit.AuditService;
 import ug.caa.adpautomate.auth.AccountPrincipal;
 import ug.caa.adpautomate.auth.AuthService;
 import ug.caa.adpautomate.auth.PasswordHasher;
@@ -17,6 +18,7 @@ import ug.caa.adpautomate.web.ApiException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 
 @Service
@@ -24,10 +26,12 @@ public class UserAdminService {
 
   private final AccountRepository accounts;
   private final PasswordHasher passwordHasher;
+  private final AuditService auditService;
 
-  public UserAdminService(AccountRepository accounts, PasswordHasher passwordHasher) {
+  public UserAdminService(AccountRepository accounts, PasswordHasher passwordHasher, AuditService auditService) {
     this.accounts = accounts;
     this.passwordHasher = passwordHasher;
+    this.auditService = auditService;
   }
 
   @Transactional(readOnly = true)
@@ -84,6 +88,12 @@ public class UserAdminService {
     account.setCreatedBy(me.getUsername());
     account.setUpdatedBy(me.getUsername());
     accounts.save(account);
+    auditService.record(
+        "user.create",
+        "account",
+        account.getId().toString(),
+        Map.of("username", account.getUsername(), "role", account.getRole().name())
+    );
     return AuthService.toUser(account);
   }
 
@@ -128,6 +138,16 @@ public class UserAdminService {
     account.setUpdatedAt(Instant.now());
     account.setUpdatedBy(me.getUsername());
     accounts.save(account);
+    auditService.record(
+        "user.update",
+        "account",
+        account.getId().toString(),
+        Map.of(
+            "username", account.getUsername(),
+            "active", String.valueOf(account.isActive()),
+            "role", account.getRole().name()
+        )
+    );
     return AuthService.toUser(account);
   }
 
@@ -158,6 +178,12 @@ public class UserAdminService {
     account.setUpdatedAt(Instant.now());
     account.setUpdatedBy(me.getUsername());
     accounts.save(account);
+    auditService.record(
+        "user.reset_password",
+        "account",
+        account.getId().toString(),
+        Map.of("username", account.getUsername())
+    );
     return AuthService.toUser(account);
   }
 

@@ -160,9 +160,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const unlock = useCallback(async (password: string) => {
     if (!user) throw new ApiError(401, 'Not signed in.')
-    await authApi.unlock({ username: user.username, password })
-    setLocked(false)
-    touchActivity()
+    try {
+      await authApi.unlock({ username: user.username, password })
+      setLocked(false)
+      touchActivity()
+    } catch (err) {
+      // Absolute session expiry (or server restart) leaves the idle lock screen stranded.
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        clearSignedIn()
+        setUser(null)
+        setLocked(false)
+        throw new ApiError(
+          err.status,
+          'Your session has ended. Sign in again to continue.',
+        )
+      }
+      throw err
+    }
   }, [user])
 
   const savePassword = useCallback(async (input: {

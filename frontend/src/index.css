@@ -23,8 +23,9 @@
 }
 
 html[data-theme="dark"] {
-  --color-brand: #7eb6e8;
-  --color-brand-dark: #9ec9ef;
+  /* Darker brand for button fills (white-on-#7eb6e8 fails contrast). */
+  --color-brand: #3d8fd4;
+  --color-brand-dark: #2f7bb8;
   --color-airac: #e8a0bc;
   --color-ok: #6dcaa0;
   --color-warn: #e0b35c;
@@ -34,6 +35,16 @@ html[data-theme="dark"] {
   --color-muted: #9aa8bc;
   --color-panel: #162033;
   --color-border: #2a3a52;
+}
+
+/* Primary filled buttons: ensure ≥4.5:1 white text in dark theme */
+html[data-theme="dark"] .bg-brand {
+  background-color: #1a5f9e;
+  color: #ffffff;
+}
+html[data-theme="dark"] .bg-brand:hover,
+html[data-theme="dark"] .hover\:bg-brand-dark:hover {
+  background-color: #154d80;
 }
 
 @layer base {

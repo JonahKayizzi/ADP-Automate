@@ -8,10 +8,14 @@ import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import ug.caa.adpautomate.account.Account;
 import ug.caa.adpautomate.account.AccountRepository;
 import ug.caa.adpautomate.account.AccountRole;
+import ug.caa.adpautomate.audit.AuditService;
 import ug.caa.adpautomate.auth.dto.AuthDtos.AuthStatusResponse;
 import ug.caa.adpautomate.auth.dto.AuthDtos.ChangePasswordRequest;
 import ug.caa.adpautomate.auth.dto.AuthDtos.LoginRequest;
@@ -23,6 +27,7 @@ import ug.caa.adpautomate.web.ApiException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -36,10 +41,20 @@ public class AuthService {
 
   private final AccountRepository accounts;
   private final PasswordHasher passwordHasher;
+  private final AuditService auditService;
+  private final TransactionTemplate requiresNewTx;
 
-  public AuthService(AccountRepository accounts, PasswordHasher passwordHasher) {
+  public AuthService(
+      AccountRepository accounts,
+      PasswordHasher passwordHasher,
+      AuditService auditService,
+      PlatformTransactionManager transactionManager
+  ) {
     this.accounts = accounts;
     this.passwordHasher = passwordHasher;
+    this.auditService = auditService;
+    this.requiresNewTx = new TransactionTemplate(transactionManager);
+    this.requiresNewTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
   }
 
   @Transactional(readOnly = true)
@@ -83,6 +98,7 @@ public class AuthService {
     accounts.save(account);
 
     establishSession(account, httpRequest);
+    auditService.record("auth.setup", "account", account.getId().toString(), Map.of("username", account.getUsername()));
     return toUser(account);
   }
 
@@ -91,31 +107,26 @@ public class AuthService {
     String username = request.username() == null ? "" : request.username().trim().toLowerCase(Locale.ROOT);
     Account account = accounts.findByUsernameIgnoreCase(username).orElse(null);
 
+    // Same message for unknown / inactive to avoid username enumeration.
     if (account == null || !account.isActive()) {
-      throw invalidCredentials(null);
+      auditService.record("auth.login_failed", "account", username, Map.of("reason", "unknown_or_inactive"));
+      throw invalidCredentials();
     }
 
     Instant now = Instant.now();
     if (account.getLockedUntil() != null && account.getLockedUntil().isAfter(now)) {
+      auditService.record("auth.login_failed", "account", account.getId().toString(), Map.of("reason", "locked"));
       throw new ApiException(
           HttpStatus.LOCKED,
           "locked",
-          "Account locked until " + account.getLockedUntil() + ". Try again later or ask an administrator to reset the password."
+          "The username or password is incorrect. Try again later or ask an administrator to reset the password."
       );
     }
 
     if (!passwordHasher.matches(request.password(), account.getSalt(), account.getHash(), account.getIter())) {
-      account.setFailed(account.getFailed() + 1);
-      if (account.getFailed() >= MAX_FAILED) {
-        account.setLockedUntil(now.plus(LOCKOUT_MINUTES, ChronoUnit.MINUTES));
-        account.setFailed(0);
-      }
-      account.setUpdatedAt(now);
-      accounts.save(account);
-      int attemptsLeft = account.getLockedUntil() != null && account.getLockedUntil().isAfter(now)
-          ? 0
-          : MAX_FAILED - account.getFailed();
-      throw invalidCredentials(attemptsLeft);
+      recordFailedAttempt(account.getId(), now);
+      auditService.record("auth.login_failed", "account", account.getId().toString(), Map.of("reason", "bad_password"));
+      throw invalidCredentials();
     }
 
     if (account.getLockedUntil() != null) {
@@ -127,7 +138,25 @@ public class AuthService {
     accounts.save(account);
 
     establishSession(account, httpRequest);
+    auditService.record("auth.login", "account", account.getId().toString(), Map.of("username", account.getUsername()));
     return new LoginResponse(toUser(account), null);
+  }
+
+  /** Persist failed-login counter in a new transaction so it survives the auth exception rollback. */
+  private void recordFailedAttempt(UUID accountId, Instant now) {
+    requiresNewTx.executeWithoutResult(status -> {
+      Account row = accounts.findById(accountId).orElse(null);
+      if (row == null) {
+        return;
+      }
+      row.setFailed(row.getFailed() + 1);
+      if (row.getFailed() >= MAX_FAILED) {
+        row.setLockedUntil(now.plus(LOCKOUT_MINUTES, ChronoUnit.MINUTES));
+        row.setFailed(0);
+      }
+      row.setUpdatedAt(now);
+      accounts.saveAndFlush(row);
+    });
   }
 
   @Transactional
@@ -180,26 +209,32 @@ public class AuthService {
     accounts.save(account);
 
     establishSession(account, httpRequest);
+    auditService.record("auth.password_change", "account", account.getId().toString(), Map.of());
     return toUser(account);
   }
 
   @Transactional(readOnly = true)
   public void unlock(LoginRequest request) {
     AccountPrincipal principal = currentPrincipal()
-        .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "auth", "Not signed in."));
+        .orElseThrow(() -> new ApiException(
+            HttpStatus.UNAUTHORIZED,
+            "session_expired",
+            "Your session ended. Sign out and sign in again."
+        ));
     Account account = accounts.findById(principal.getId())
-        .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "auth", "Not signed in."));
-
-    if (!account.getUsername().equalsIgnoreCase(request.username() == null ? principal.getUsername() : request.username())
-        && request.username() != null
-        && !request.username().isBlank()
-        && !principal.getUsername().equalsIgnoreCase(request.username())) {
-      // Unlock only for the signed-in account; username field is optional on lock screen.
-    }
+        .orElseThrow(() -> new ApiException(
+            HttpStatus.UNAUTHORIZED,
+            "session_expired",
+            "Your session ended. Sign out and sign in again."
+        ));
 
     Instant now = Instant.now();
     if (account.getLockedUntil() != null && account.getLockedUntil().isAfter(now)) {
-      throw new ApiException(HttpStatus.LOCKED, "locked", "Account is locked. Ask an administrator to reset the password.");
+      throw new ApiException(
+          HttpStatus.LOCKED,
+          "locked",
+          "Account is locked. Ask an administrator to reset the password."
+      );
     }
     if (!passwordHasher.matches(request.password(), account.getSalt(), account.getHash(), account.getIter())) {
       throw new ApiException(HttpStatus.UNAUTHORIZED, "auth", "Password is incorrect.");
@@ -244,14 +279,8 @@ public class AuthService {
     session.setMaxInactiveInterval((int) ChronoUnit.HOURS.getDuration().multipliedBy(SESSION_MAX_HOURS).toSeconds());
   }
 
-  private ApiException invalidCredentials(Integer attemptsLeft) {
-    String detail = attemptsLeft == null
-        ? "The username or password is incorrect."
-        : "The username or password is incorrect. " + attemptsLeft
-            + " attempt" + (attemptsLeft == 1 ? "" : "s") + " left before the account locks for "
-            + LOCKOUT_MINUTES + " minutes.";
-    ApiException ex = new ApiException(HttpStatus.UNAUTHORIZED, "auth", detail);
-    return ex;
+  private ApiException invalidCredentials() {
+    return new ApiException(HttpStatus.UNAUTHORIZED, "auth", "The username or password is incorrect.");
   }
 
   private void validateNewCredentials(String username, String password, String confirm) {

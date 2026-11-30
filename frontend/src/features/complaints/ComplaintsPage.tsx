@@ -1,10 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useId, useState, type FormEvent } from 'react'
+import { ViewerBanner } from '@/components/ViewerBanner'
 import { useAuth } from '@/features/auth/AuthContext'
 import { focusClass, useFocusRecord } from '@/hooks/useFocusRecord'
+import { useQueryFilter } from '@/hooks/useQueryFilter'
 import { ApiError } from '@/services/api'
 import * as complaintsApi from '@/services/complaintsApi'
 import type { Complaint, UpsertComplaint } from '@/types/complaint'
+
+const COMPLAINT_FILTERS = ['Open', 'Closed', 'All'] as const
 
 function todayIso() {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kampala' }).format(new Date())
@@ -34,7 +38,8 @@ export function ComplaintsPage() {
   const canEdit = user?.role !== 'VIEWER'
   const focusId = useFocusRecord()
   const qc = useQueryClient()
-  const [filter, setFilter] = useState('Open')
+  const formId = useId()
+  const [filter, setFilter] = useQueryFilter('Open', COMPLAINT_FILTERS)
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState<Complaint | null>(null)
   const [form, setForm] = useState<UpsertComplaint>(emptyForm())
@@ -118,18 +123,21 @@ export function ComplaintsPage() {
           </p>
         </div>
         {canEdit ? (
-          <button type="button" className="rounded-md bg-brand px-4 py-2 text-sm font-semibold text-white" onClick={openCreate}>
+          <button type="button" className="min-h-11 rounded-md bg-brand px-4 py-2 text-sm font-semibold text-white" onClick={openCreate}>
             Add complaint
           </button>
         ) : null}
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        {['Open', 'Closed', 'All'].map((f) => (
+      <ViewerBanner />
+
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Complaint filters">
+        {COMPLAINT_FILTERS.map((f) => (
           <button
             key={f}
             type="button"
-            className={`rounded-md px-3 py-1.5 text-sm font-semibold ${
+            aria-pressed={filter === f}
+            className={`min-h-11 rounded-md px-3 py-1.5 text-sm font-semibold ${
               filter === f ? 'bg-brand text-white' : 'border bg-white text-ink'
             }`}
             onClick={() => setFilter(f)}
@@ -202,61 +210,121 @@ export function ComplaintsPage() {
       </div>
 
       {open ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-          <form onSubmit={onSubmit} className="w-full max-w-lg rounded-xl border bg-white p-6 shadow-lg">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setOpen(false)
+          }}
+        >
+          <form onSubmit={onSubmit} className="w-full max-w-lg rounded-xl border bg-white p-6 shadow-lg" noValidate>
             <div className="flex items-start justify-between">
               <h2 className="font-display text-xl font-semibold">{editing ? 'Edit complaint' : 'Add complaint'}</h2>
-              <button type="button" className="text-sm text-muted" onClick={() => setOpen(false)}>
+              <button type="button" className="min-h-11 px-2 text-sm text-muted" onClick={() => setOpen(false)}>
                 Close
               </button>
             </div>
             <div className="mt-4 space-y-3">
-              <label className="block text-sm font-semibold">
-                Subject
-                <input className="mt-1 w-full rounded-md border px-3 py-2 text-sm font-normal" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required />
-              </label>
-              <label className="block text-sm font-semibold">
-                Complainant
-                <input className="mt-1 w-full rounded-md border px-3 py-2 text-sm font-normal" value={form.complainant} onChange={(e) => setForm({ ...form, complainant: e.target.value })} required />
-              </label>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block text-sm font-semibold">
-                  Received
-                  <input type="date" className="mt-1 w-full rounded-md border px-3 py-2 text-sm font-normal" value={form.received} onChange={(e) => setForm({ ...form, received: e.target.value })} required />
+              <div>
+                <label htmlFor={`${formId}-title`} className="text-sm font-semibold">
+                  Subject
                 </label>
-                <label className="block text-sm font-semibold">
-                  Channel
-                  <select className="mt-1 w-full rounded-md border px-3 py-2 text-sm font-normal" value={form.channel} onChange={(e) => setForm({ ...form, channel: e.target.value })}>
+                <input
+                  id={`${formId}-title`}
+                  className="mt-1 w-full rounded-md border px-3 py-2 text-sm font-normal"
+                  value={form.title}
+                  onChange={(e) => setForm({ ...form, title: e.target.value })}
+                  required
+                />
+              </div>
+              <div>
+                <label htmlFor={`${formId}-complainant`} className="text-sm font-semibold">
+                  Complainant
+                </label>
+                <input
+                  id={`${formId}-complainant`}
+                  className="mt-1 w-full rounded-md border px-3 py-2 text-sm font-normal"
+                  value={form.complainant}
+                  onChange={(e) => setForm({ ...form, complainant: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor={`${formId}-received`} className="text-sm font-semibold">
+                    Received
+                  </label>
+                  <input
+                    id={`${formId}-received`}
+                    type="date"
+                    className="mt-1 w-full rounded-md border px-3 py-2 text-sm font-normal"
+                    value={form.received}
+                    onChange={(e) => setForm({ ...form, received: e.target.value })}
+                    required
+                  />
+                </div>
+                <div>
+                  <label htmlFor={`${formId}-channel`} className="text-sm font-semibold">
+                    Channel
+                  </label>
+                  <select
+                    id={`${formId}-channel`}
+                    className="mt-1 w-full rounded-md border px-3 py-2 text-sm font-normal"
+                    value={form.channel}
+                    onChange={(e) => setForm({ ...form, channel: e.target.value })}
+                  >
                     {(channels.data ?? [form.channel]).map((c) => (
                       <option key={c} value={c}>
                         {c}
                       </option>
                     ))}
                   </select>
-                </label>
+                </div>
               </div>
-              <label className="block text-sm font-semibold">
-                Status
-                <select className="mt-1 w-full rounded-md border px-3 py-2 text-sm font-normal" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+              <div>
+                <label htmlFor={`${formId}-status`} className="text-sm font-semibold">
+                  Status
+                </label>
+                <select
+                  id={`${formId}-status`}
+                  className="mt-1 w-full rounded-md border px-3 py-2 text-sm font-normal"
+                  value={form.status}
+                  onChange={(e) => setForm({ ...form, status: e.target.value })}
+                >
                   <option>Open</option>
                   <option>Closed</option>
                 </select>
-              </label>
-              <label className="block text-sm font-semibold">
-                Description
-                <textarea className="mt-1 w-full rounded-md border px-3 py-2 text-sm font-normal" rows={3} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
-              </label>
-              <label className="block text-sm font-semibold">
-                Action taken
-                <textarea className="mt-1 w-full rounded-md border px-3 py-2 text-sm font-normal" rows={3} value={form.actionTaken} onChange={(e) => setForm({ ...form, actionTaken: e.target.value })} />
-              </label>
+              </div>
+              <div>
+                <label htmlFor={`${formId}-description`} className="text-sm font-semibold">
+                  Description
+                </label>
+                <textarea
+                  id={`${formId}-description`}
+                  className="mt-1 w-full rounded-md border px-3 py-2 text-sm font-normal"
+                  rows={3}
+                  value={form.description}
+                  onChange={(e) => setForm({ ...form, description: e.target.value })}
+                />
+              </div>
+              <div>
+                <label htmlFor={`${formId}-action`} className="text-sm font-semibold">
+                  Action taken
+                </label>
+                <textarea
+                  id={`${formId}-action`}
+                  className="mt-1 w-full rounded-md border px-3 py-2 text-sm font-normal"
+                  rows={3}
+                  value={form.actionTaken}
+                  onChange={(e) => setForm({ ...form, actionTaken: e.target.value })}
+                />
+              </div>
             </div>
             {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
             <div className="mt-4 flex justify-end gap-2">
-              <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => setOpen(false)}>
+              <button type="button" className="min-h-11 rounded-md border px-3 py-2 text-sm" onClick={() => setOpen(false)}>
                 Cancel
               </button>
-              <button type="submit" disabled={save.isPending} className="rounded-md bg-brand px-3 py-2 text-sm font-semibold text-white disabled:opacity-60">
+              <button type="submit" disabled={save.isPending} className="min-h-11 rounded-md bg-brand px-3 py-2 text-sm font-semibold text-white disabled:opacity-60">
                 {save.isPending ? 'Saving…' : editing ? 'Save changes' : 'Add complaint'}
               </button>
             </div>

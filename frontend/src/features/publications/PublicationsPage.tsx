@@ -1,10 +1,14 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
 import { AttachmentsPanel } from '@/features/attachments/AttachmentsPanel'
+import { ViewerBanner } from '@/components/ViewerBanner'
 import { ProcessingFilePanel } from '@/features/processing/ProcessingFilePanel'
 import { useAuth } from '@/features/auth/AuthContext'
 import { focusClass, useFocusRecord } from '@/hooks/useFocusRecord'
+import { useQueryFlag } from '@/hooks/useQueryFilter'
 import { ApiError } from '@/services/api'
+import * as processingApi from '@/services/processingApi'
 import * as publicationApi from '@/services/publicationApi'
 import type { AiracOption, Publication, PublicationFilter, UpsertPublication } from '@/types/publication'
 
@@ -62,6 +66,7 @@ export function PublicationsPage() {
   const canEdit = user?.role !== 'VIEWER'
   const focusId = useFocusRecord()
   const qc = useQueryClient()
+  const [pfIncomplete, setPfIncomplete] = useQueryFlag('pf')
   const [filter, setFilter] = useState<PublicationFilter>('ALL')
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState<Publication | null>(null)
@@ -73,6 +78,14 @@ export function PublicationsPage() {
   const types = useQuery({ queryKey: ['publication-types'], queryFn: publicationApi.listPublicationTypes })
   const statuses = useQuery({ queryKey: ['publication-statuses'], queryFn: publicationApi.listPublicationStatuses })
   const airacOptions = useQuery({ queryKey: ['airac-options'], queryFn: publicationApi.listAiracOptions })
+  const allIds = publications.data?.map((p) => p.id) ?? []
+  const pfStatus = useQueries({
+    queries: allIds.map((id) => ({
+      queryKey: ['processing-file', 'publication', id],
+      queryFn: () => processingApi.getProcessingFile('publication', id),
+      enabled: pfIncomplete && allIds.length > 0,
+    })),
+  })
 
   useEffect(() => {
     if (!confirmDeleteId) return
@@ -80,15 +93,28 @@ export function PublicationsPage() {
     return () => window.clearTimeout(t)
   }, [confirmDeleteId])
 
+  const incompleteIds = useMemo(() => {
+    const ids = new Set<string>()
+    pfStatus.forEach((r, i) => {
+      const id = allIds[i]
+      if (id && r.data && r.data.signedOffCount < r.data.totalForms) ids.add(id)
+    })
+    return ids
+  }, [pfStatus, allIds])
+
   const rows = useMemo(() => {
     const all = publications.data ?? []
     return all.filter((p) => {
+      if (pfIncomplete) {
+        if (pfStatus.some((r) => r.isLoading)) return true
+        if (!incompleteIds.has(p.id)) return false
+      }
       if (filter === 'ALL') return true
       if (filter === 'AIRAC') return p.airac
       if (filter === 'AIC') return p.type === 'AIC'
       return !p.airac && p.type !== 'AIC'
     })
-  }, [publications.data, filter])
+  }, [publications.data, filter, pfIncomplete, pfStatus, incompleteIds])
 
   const save = useMutation({
     mutationFn: async () => {
@@ -165,13 +191,28 @@ export function PublicationsPage() {
         {canEdit ? (
           <button
             type="button"
-            className="rounded-md bg-brand px-4 py-2 text-sm font-semibold text-white"
+            className="min-h-11 rounded-md bg-brand px-4 py-2 text-sm font-semibold text-white"
             onClick={openCreate}
           >
             Add publication
           </button>
         ) : null}
       </div>
+
+      <ViewerBanner />
+
+      {pfIncomplete ? (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          Showing publications whose processing file is not fully signed off.{' '}
+          <Link to="/notams?pf=incomplete" className="font-semibold underline">
+            Also check NOTAMs
+          </Link>
+          {' · '}
+          <button type="button" className="font-semibold underline" onClick={() => setPfIncomplete(false)}>
+            Show all publications
+          </button>
+        </div>
+      ) : null}
 
       <div className="flex flex-wrap gap-2" role="group" aria-label="Publication filters">
         {filters.map((f) => (

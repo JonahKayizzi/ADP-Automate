@@ -136,11 +136,22 @@ function SignInForm() {
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
     setError('')
+    if (!username.trim()) {
+      setError('Username is required.')
+      document.getElementById('username')?.focus()
+      return
+    }
+    if (!password) {
+      setError('Password is required.')
+      document.getElementById('password')?.focus()
+      return
+    }
     setBusy(true)
     try {
       await signIn(username, password)
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : 'Could not sign in.')
+      document.getElementById('password')?.focus()
     } finally {
       setBusy(false)
     }
@@ -151,7 +162,7 @@ function SignInForm() {
       title="Sign in"
       footer="Forgotten your password? Ask an administrator to reset it from Users."
     >
-      <form className="space-y-4" onSubmit={onSubmit}>
+      <form className="space-y-4" onSubmit={onSubmit} noValidate>
         <Field
           id="username"
           label="Username"
@@ -167,7 +178,7 @@ function SignInForm() {
           onChange={setPassword}
           autoComplete="current-password"
         />
-        {error ? <p className="text-sm text-danger">{error}</p> : null}
+        {error ? <p className="text-sm text-danger" role="alert">{error}</p> : null}
         <PrimaryButton disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</PrimaryButton>
       </form>
     </AuthCard>
@@ -245,12 +256,21 @@ function LockForm() {
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
     setError('')
+    if (!password) {
+      setError('Password is required.')
+      document.getElementById('password')?.focus()
+      return
+    }
     setBusy(true)
     try {
       await unlock(password)
       setPassword('')
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : 'Could not unlock.')
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        // Session ended — AuthContext already cleared user; gate will show Sign in.
+        return
+      }
     } finally {
       setBusy(false)
     }
@@ -265,9 +285,9 @@ function LockForm() {
           continue.
         </>
       }
-      footer="The page locks after 15 minutes without activity."
+      footer="The page locks after 15 minutes without activity. After eight hours you must sign in again."
     >
-      <form className="space-y-4" onSubmit={onSubmit}>
+      <form className="space-y-4" onSubmit={onSubmit} noValidate>
         <Field
           id="password"
           label="Password"
@@ -276,7 +296,7 @@ function LockForm() {
           onChange={setPassword}
           autoComplete="current-password"
         />
-        {error ? <p className="text-sm text-danger">{error}</p> : null}
+        {error ? <p className="text-sm text-danger" role="alert">{error}</p> : null}
         <PrimaryButton disabled={busy}>{busy ? 'Unlocking…' : 'Unlock'}</PrimaryButton>
       </form>
       <button
@@ -304,10 +324,14 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   if (bootError) {
     return (
-      <AuthCard title="Cannot reach AIS Doc Manager" subtitle={bootError}>
+      <AuthCard
+        title="Cannot reach AIS Doc Manager"
+        subtitle={bootError}
+        footer="On first start the API can take a minute while the database migrates. Wait, then retry."
+      >
         <button
           type="button"
-          className="w-full rounded-md bg-brand px-4 py-2.5 text-sm font-semibold text-white"
+          className="min-h-11 w-full rounded-md bg-brand px-4 py-2.5 text-sm font-semibold text-white"
           disabled={retrying}
           onClick={() => {
             setRetrying(true)
