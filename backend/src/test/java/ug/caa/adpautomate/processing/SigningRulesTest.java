@@ -124,6 +124,44 @@ class SigningRulesTest {
   }
 
   @Test
+  void of83cUpdaterCannotEditFirstCheckLevel() {
+    List<ProcessingSignature> slots = List.of(
+        signed("update", "alice"),
+        unsigned("firstCheck"),
+        unsigned("secondCheck")
+    );
+    ApiException ex = assertThrows(
+        ApiException.class,
+        () -> SigningRules.requireOf83cActorMayEdit(slots, "alice")
+    );
+    assertTrue(ex.getMessage().contains("1st check"));
+  }
+
+  @Test
+  void of83cFirstCheckerCannotEditSecondCheckLevel() {
+    List<ProcessingSignature> slots = List.of(
+        signed("update", "alice"),
+        signed("firstCheck", "bob"),
+        unsigned("secondCheck")
+    );
+    ApiException ex = assertThrows(
+        ApiException.class,
+        () -> SigningRules.requireOf83cActorMayEdit(slots, "bob")
+    );
+    assertTrue(ex.getMessage().contains("2nd check"));
+  }
+
+  @Test
+  void of83cDifferentAccountMayEditNextLevel() {
+    List<ProcessingSignature> slots = List.of(
+        signed("update", "alice"),
+        unsigned("firstCheck"),
+        unsigned("secondCheck")
+    );
+    SigningRules.requireOf83cActorMayEdit(slots, "carol");
+  }
+
+  @Test
   void of83bRequiresMetadataFields() {
     ApiException ex = assertThrows(
         ApiException.class,

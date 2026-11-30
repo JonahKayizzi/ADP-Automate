@@ -27,6 +27,8 @@ export type FormEditorContext = {
   signatures?: SignatureSlot[]
   fileId?: string
   formId?: string
+  /** Logged-in username — used for OF/83c 4/6-eye field gating. */
+  actorUsername?: string
 }
 
 const AIP_SLOT_LABELS: Record<string, string> = {
@@ -800,6 +802,54 @@ function of83cActiveLevel(signatures: SignatureSlot[] | undefined) {
   return 3
 }
 
+function sameAccount(a: string | null | undefined, b: string | null | undefined) {
+  if (!a || !b) return false
+  return a.trim().toLowerCase() === b.trim().toLowerCase()
+}
+
+/** Whether the logged-in account may edit/sign the current OF/83c level (4/6-eye). */
+export function of83cActorMayAct(
+  signatures: SignatureSlot[] | undefined,
+  actorUsername: string | null | undefined,
+  level?: number
+) {
+  const active = level ?? of83cActiveLevel(signatures)
+  if (!actorUsername) return false
+  const byKey = new Map((signatures ?? []).map((s) => [s.slotKey, s]))
+  const update = byKey.get('update')
+  const first = byKey.get('firstCheck')
+  if (active === 1) return true
+  if (active === 2) {
+    return !(update?.signed && sameAccount(update.signedByAccount, actorUsername))
+  }
+  // level 3 — 2nd check: must differ from both updater and 1st checker
+  if (update?.signed && sameAccount(update.signedByAccount, actorUsername)) return false
+  if (first?.signed && sameAccount(first.signedByAccount, actorUsername)) return false
+  return true
+}
+
+export function of83cCanSignSlot(
+  slotKey: string,
+  signatures: SignatureSlot[] | undefined,
+  actorUsername: string | null | undefined
+) {
+  if (!actorUsername) return false
+  const byKey = new Map((signatures ?? []).map((s) => [s.slotKey, s]))
+  if (slotKey === 'update') return true
+  if (slotKey === 'firstCheck') {
+    const update = byKey.get('update')
+    return !(update?.signed && sameAccount(update.signedByAccount, actorUsername))
+  }
+  if (slotKey === 'secondCheck') {
+    const update = byKey.get('update')
+    const first = byKey.get('firstCheck')
+    if (update?.signed && sameAccount(update.signedByAccount, actorUsername)) return false
+    if (first?.signed && sameAccount(first.signedByAccount, actorUsername)) return false
+    return true
+  }
+  return true
+}
+
 function part1Level(label: string) {
   if (label.startsWith('2nd')) return 3
   if (label.startsWith('1st')) return 2
@@ -810,14 +860,25 @@ function Of83c({ payload, locked, onChange, context }: Omit<Props, 'formCode'>) 
   const systems = asArray<SystemGroup>(payload.systems)
   const part1 = asArray<Part1Row>(payload.part1)
   const activeLevel = of83cActiveLevel(context?.signatures)
+  const mayAct = of83cActorMayAct(context?.signatures, context?.actorUsername, activeLevel)
   const formLocked = locked
+  const levelLocked = formLocked || !mayAct
+
+  const levelLabel =
+    activeLevel === 1 ? 'Update / insert / edit / delete' : activeLevel === 2 ? '1st check' : '2nd check'
 
   return (
     <div className="space-y-6">
       <p className="text-xs text-muted">
-        Active level: {activeLevel === 1 ? 'Update / insert / edit / delete' : activeLevel === 2 ? '1st check' : '2nd check'}
-        . Only that level&apos;s actions can be changed until the matching sign-off is recorded.
+        Active level: {levelLabel}. Only that level&apos;s actions can be changed until the matching
+        sign-off is recorded. Updater, 1st check, and 2nd check must be different accounts.
       </p>
+      {!mayAct && !formLocked ? (
+        <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+          This account already signed an earlier step. The {levelLabel.toLowerCase()} fields stay
+          locked until a different user signs in.
+        </div>
+      ) : null}
       <section className="space-y-3">
         <h3 className="font-display text-base font-semibold">Processing steps by system</h3>
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -828,7 +889,7 @@ function Of83c({ payload, locked, onChange, context }: Omit<Props, 'formCode'>) 
                 {system.steps.map((step, stepIdx) => {
                   const checked = step.done === 'Yes'
                   const stepLevel = of83cStepLevel(step.label)
-                  const stepLocked = formLocked || stepLevel !== activeLevel
+                  const stepLocked = levelLocked || stepLevel !== activeLevel
                   return (
                     <li key={step.label}>
                       <label
@@ -867,7 +928,7 @@ function Of83c({ payload, locked, onChange, context }: Omit<Props, 'formCode'>) 
       <section className="space-y-3">
         <h3 className="font-display text-base font-semibold">Part I verification</h3>
         {part1.map((row, idx) => {
-          const rowLocked = formLocked || part1Level(row.label) !== activeLevel
+          const rowLocked = levelLocked || part1Level(row.label) !== activeLevel
           return (
             <div key={row.label} className="space-y-2 rounded-md border bg-white p-3">
               <p className="text-sm font-semibold">{row.label}</p>
