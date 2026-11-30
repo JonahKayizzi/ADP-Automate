@@ -17,6 +17,9 @@ import static ug.caa.adpautomate.processing.MansopsPdfSupport.*;
 /** Official MANSOPS Appendix 4 / OF/83c landscape Raw Data Processing Form. */
 final class Of83cPdfExporter {
 
+  private static final float FOOTER_RESERVE = 48f;
+  private static final float SIG_BLOCK = 48f;
+
   private Of83cPdfExporter() {
   }
 
@@ -149,12 +152,12 @@ final class Of83cPdfExporter {
         y -= rh;
       }
 
-      // Also show sign-off slots if present
-      y -= 10;
+      // Sign-off lines anchored at the bottom of the page (above the footer).
+      float sigY = FOOTER_RESERVE + SIG_BLOCK;
       float half = (contentW - 12) / 3f;
-      drawSignatureLines(cs, fonts, MARGIN, y, half, "Update", findSig(signatures, "update"));
-      drawSignatureLines(cs, fonts, MARGIN + half + 6, y, half, "1st Check", findSig(signatures, "firstCheck"));
-      drawSignatureLines(cs, fonts, MARGIN + 2 * (half + 6), y, half, "2nd Check", findSig(signatures, "secondCheck"));
+      drawSignatureLines(cs, fonts, MARGIN, sigY, half, "Update", findSig(signatures, "update"));
+      drawSignatureLines(cs, fonts, MARGIN + half + 6, sigY, half, "1st Check", findSig(signatures, "firstCheck"));
+      drawSignatureLines(cs, fonts, MARGIN + 2 * (half + 6), sigY, half, "2nd Check", findSig(signatures, "secondCheck"));
 
       drawFooter(cs, fonts, pageW, formCode, "Rev 00, date 01/10/2026");
     }

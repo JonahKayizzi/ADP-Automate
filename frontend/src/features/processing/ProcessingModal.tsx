@@ -4,7 +4,7 @@ import { useAuth } from '@/features/auth/AuthContext'
 import { ApiError } from '@/services/api'
 import * as processingApi from '@/services/processingApi'
 import type { FormSummary, ProcessingFile } from '@/types/processing'
-import { FormEditor } from './FormEditors'
+import { FormEditor, of83cActorMayAct, of83cCanSignSlot } from './FormEditors'
 import { Field, TextInput, asString } from './formControls'
 import { RevisionHistory } from './RevisionHistory'
 
@@ -147,10 +147,13 @@ export function ProcessingModal({ file, initialStep, canEdit, onClose }: Props) 
   const signatures = detail.data?.signatures ?? []
   const progressive = isProgressiveForm(formSummary.formCode)
   const partiallySigned = !locked && signatures.some((s) => s.signed)
-  // Progressive OF/83c stays editable after earlier sign-offs so the next checker can act.
+  const of83cMayAct =
+    !progressive || of83cActorMayAct(signatures, user?.username)
+  // Progressive OF/83c stays editable after earlier sign-offs so the next checker can act —
+  // but only if this account is allowed at the current 4/6-eye level.
   const fieldsLocked = locked || !canEdit || (partiallySigned && !progressive)
   const canSave =
-    canEdit && !locked && (!partiallySigned || progressive)
+    canEdit && !locked && (!partiallySigned || progressive) && of83cMayAct
   const showCheckAttempt = canEdit && supportsCheckAttempts(formSummary.formCode) && !locked
   const of83aExport =
     formSummary.formCode.endsWith('/OF/83a') &&
@@ -279,8 +282,14 @@ export function ProcessingModal({ file, initialStep, canEdit, onClose }: Props) 
           ) : null}
           {partiallySigned && progressive ? (
             <div className="mb-3 rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-ink">
-              Progressive checks: only the next level&apos;s actions are editable. A different account
-              must complete each check (4-eye / 6-eye).
+              Progressive checks: only the next level&apos;s actions are editable. Updater, 1st check,
+              and 2nd check must each be a different logged-in account (4-eye / 6-eye).
+            </div>
+          ) : null}
+          {progressive && partiallySigned && !of83cMayAct ? (
+            <div className="mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+              You already signed an earlier step on this form. Sign out and have another account
+              complete the next check — your check fields and Sign actions stay locked.
             </div>
           ) : null}
           {detail.isLoading ? <p className="text-sm text-muted">Loading form…</p> : null}
@@ -294,10 +303,11 @@ export function ProcessingModal({ file, initialStep, canEdit, onClose }: Props) 
                 ownerType: file.ownerType,
                 ownerId: file.ownerId,
                 recordKind: file.recordKind,
-                canEdit: canEdit && (!partiallySigned || progressive),
+                canEdit: canEdit && (!partiallySigned || progressive) && of83cMayAct,
                 signatures,
                 fileId: file.id,
                 formId: formSummary.id,
+                actorUsername: user?.username,
               }}
             />
           ) : null}
@@ -336,7 +346,10 @@ export function ProcessingModal({ file, initialStep, canEdit, onClose }: Props) 
                     <p className="text-xs text-muted">Not signed</p>
                   )}
                 </div>
-                {canEdit && !locked && !slot.signed ? (
+                {canEdit &&
+                !locked &&
+                !slot.signed &&
+                (!progressive || of83cCanSignSlot(slot.slotKey, signatures, user?.username)) ? (
                   <button
                     type="button"
                     className="rounded-md bg-brand px-3 py-1.5 text-xs font-semibold text-white"
@@ -345,6 +358,13 @@ export function ProcessingModal({ file, initialStep, canEdit, onClose }: Props) 
                   >
                     Sign
                   </button>
+                ) : null}
+                {canEdit &&
+                !locked &&
+                !slot.signed &&
+                progressive &&
+                !of83cCanSignSlot(slot.slotKey, signatures, user?.username) ? (
+                  <p className="text-xs text-amber-800">Requires a different account</p>
                 ) : null}
               </div>
             ))}

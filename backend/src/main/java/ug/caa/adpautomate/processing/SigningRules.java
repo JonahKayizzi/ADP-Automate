@@ -121,6 +121,44 @@ final class SigningRules {
     }
   }
 
+  /**
+   * OF/83c progressive edit: updater cannot edit 1st/2nd check work; 1st checker cannot edit 2nd check.
+   */
+  static void requireOf83cActorMayEdit(List<ProcessingSignature> slots, String actorUsername) {
+    if (actorUsername == null || actorUsername.isBlank()) {
+      return;
+    }
+    Map<String, ProcessingSignature> byKey = index(slots);
+    ProcessingSignature update = byKey.get("update");
+    ProcessingSignature first = byKey.get("firstCheck");
+    boolean updateSigned = update != null && update.isSigned();
+    boolean firstSigned = first != null && first.isSigned();
+
+    if (!updateSigned) {
+      return; // still at update level
+    }
+    if (!firstSigned) {
+      if (actorUsername.equalsIgnoreCase(update.getSignedByAccount())) {
+        throw new ApiException(
+            HttpStatus.BAD_REQUEST,
+            "validation",
+            "A different account must perform the 1st check (4-eye principle)."
+        );
+      }
+      return;
+    }
+    // 2nd check level
+    if (actorUsername.equalsIgnoreCase(update.getSignedByAccount())
+        || (first.getSignedByAccount() != null
+            && actorUsername.equalsIgnoreCase(first.getSignedByAccount()))) {
+      throw new ApiException(
+          HttpStatus.BAD_REQUEST,
+          "validation",
+          "A different account must perform the 2nd check (6-eye principle)."
+      );
+    }
+  }
+
   static void requireFourEyes(
       String formCode,
       String slotKey,

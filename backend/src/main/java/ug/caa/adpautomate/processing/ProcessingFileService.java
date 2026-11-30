@@ -122,6 +122,11 @@ public class ProcessingFileService {
     applyConfidence(form.getFormCode(), existing);
     boolean payloadChanged = !payloadEquals(existing, payload);
 
+    if (isProgressiveCheckForm(form.getFormCode()) && payloadChanged) {
+      List<ProcessingSignature> slots = signatures.findByFormIdOrderBySlotKeyAsc(form.getId());
+      SigningRules.requireOf83cActorMayEdit(slots, actor.getUsername());
+    }
+
     boolean hadSignatures = false;
     // OF/83c is progressive (update → 1st check → 2nd check); keep prior signatures when checkers save.
     if (payloadChanged && !isProgressiveCheckForm(form.getFormCode())) {
